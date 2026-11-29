@@ -3,19 +3,28 @@ Opt-in, bounded to 16 surface sets, with all view metadata in the key.
 The caller retains image ownership and the original synchronization contract.
 This changes no bitstream or shader arithmetic.
 
+Forward-ported to pyrowave a32b05e: the selected view set is non-const so upstream's new
+ycbcr scaling factor (range_scale) is written on it every frame, cached or not.
+
 diff --git a/pyrowave-shared.def b/pyrowave-shared.def
-index ad544dbf..091885d8 100644
+index 19db0bf..c674d0e 100644
 --- a/pyrowave-shared.def
 +++ b/pyrowave-shared.def
-@@ -38,2 +38,3 @@ EXPORTS
+@@ -39,6 +39,7 @@ EXPORTS
+ 	pyrowave_encoder_destroy
+ 	pyrowave_decoder_device_prefers_fragment_path
  	pyrowave_decoder_create
 +	pyrowave_decoder_set_output_view_cache
  	pyrowave_decoder_clear
+ 	pyrowave_decoder_push_packet
+ 	pyrowave_decoder_decode_is_ready
 diff --git a/pyrowave.h b/pyrowave.h
-index 15b2c41c..a7b2c1a5 100644
+index 9be06ca..e107265 100644
 --- a/pyrowave.h
 +++ b/pyrowave.h
-@@ -587,2 +587,10 @@ pyrowave_decoder_create(const pyrowave_decoder_create_info *info, pyrowave_decod
+@@ -621,6 +621,14 @@ pyrowave_decoder_device_prefers_fragment_path(pyrowave_device device);
+ PYROWAVE_PUBLIC_API pyrowave_result
+ pyrowave_decoder_create(const pyrowave_decoder_create_info *info, pyrowave_decoder *decoder);
  
 +// Opt in when output images remain alive until the decoder is destroyed (or
 +// this cache is disabled). Reuses Vulkan image views for up to 16 output sets.
@@ -26,12 +35,16 @@ index 15b2c41c..a7b2c1a5 100644
 +pyrowave_decoder_set_output_view_cache(pyrowave_decoder decoder, bool enable);
 +
  // Throws away all queued packets.
+ PYROWAVE_PUBLIC_API void pyrowave_decoder_clear(pyrowave_decoder decoder);
+ 
 diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
-index 232d20dd..6fbd64d3 100644
+index 1654a18..736dd8f 100644
 --- a/pyrowave_c.cpp
 +++ b/pyrowave_c.cpp
-@@ -1536,4 +1536,35 @@ struct pyrowave_decoder_opaque
- 	int height = 0;
+@@ -1717,8 +1717,39 @@ struct pyrowave_decoder_opaque
+ 		Semaphore semaphore;
+ 		Fence fence;
+ 	} contexts[PYROWAVE_MAX_FRAME_CONTEXTS];
 +	struct CachedOutput
 +	{
 +		pyrowave_gpu_buffers buffers;
@@ -66,16 +79,21 @@ index 232d20dd..6fbd64d3 100644
 +}
 +
  bool pyrowave_decoder_device_prefers_fragment_path(pyrowave_device device)
-@@ -1626,5 +1657,25 @@ pyrowave_decoder_decode_gpu_buffer_with_context_timing(pyrowave_decoder decoder,
+ {
+ 	Util::set_thread_logging_interface(&null_logger);
+@@ -1805,10 +1836,31 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
+ 	auto *device = decoder->device;
+ 	device->next_frame_context();
  
 -	WrappedViewBuffers views = {};
 -	if (!views.wrap(device, buffers, decoder->fragment_path ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT))
 -		return PYROWAVE_ERROR_OUT_OF_HOST_MEMORY;
+-	views.range_scale = decoder->ycbcr_scaling_factor;
 +	WrappedViewBuffers transient_views = {};
-+	const WrappedViewBuffers *views = nullptr;
++	WrappedViewBuffers *views = nullptr;
 +	if (decoder->cache_output_views)
 +	{
-+		for (const auto &cached : decoder->output_views)
++		for (auto &cached : decoder->output_views)
 +			if (same_output_views(cached.buffers, *buffers))
 +			{
 +				views = &cached.views;
@@ -94,9 +112,17 @@ index 232d20dd..6fbd64d3 100644
 +		else
 +			views = &transient_views;
 +	}
++	// Cached views are reused across frames; the scaling factor may change between them.
++	views->range_scale = decoder->ycbcr_scaling_factor;
  
-@@ -1662,3 +1713,3 @@ pyrowave_decoder_decode_gpu_buffer_with_context_timing(pyrowave_decoder decoder,
+ 	// Just use normal graphics queue here since the result will likely be consumed there.
+ 	auto cmd = decoder->pyro_device->cmd
+@@ -1842,7 +1894,7 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
+ 		}
+ 	}
  
 -	auto ret = decoder->decoder.decode(*cmd, views);
 +	auto ret = decoder->decoder.decode(*cmd, *views);
  	if (!ret)
+ 	{
+ 		device->submit_discard(cmd);

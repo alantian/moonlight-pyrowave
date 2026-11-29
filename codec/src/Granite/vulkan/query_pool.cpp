@@ -358,15 +358,18 @@ void QueryPool::begin()
 		if (pool.index == 0)
 			continue;
 
-		table.vkGetQueryPoolResults(device->get_device(), pool.pool,
+		// Delos: no VK_QUERY_RESULT_WAIT_BIT. On Adreno a timestamp query now and then never becomes
+		// available, and waiting for it froze the stream for good; the timestamps only feed the
+		// performance log, so an incomplete pool reports zeros instead.
+		const VkResult result = table.vkGetQueryPoolResults(device->get_device(), pool.pool,
 		                            0, pool.index,
 		                            pool.index * sizeof(uint64_t),
 		                            pool.query_results.data(),
 		                            sizeof(uint64_t),
-		                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+		                            VK_QUERY_RESULT_64_BIT);
 
 		for (unsigned j = 0; j < pool.index; j++)
-			pool.cookies[j]->signal_value(pool.query_results[j]);
+			pool.cookies[j]->signal_value(result == VK_SUCCESS ? pool.query_results[j] : 0);
 
 		if (device->get_device_features().vk12_features.hostQueryReset)
 			table.vkResetQueryPool(device->get_device(), pool.pool, 0, pool.index);
@@ -407,7 +410,16 @@ QueryPoolHandle QueryPool::write_timestamp(VkCommandBuffer cmd, VkPipelineStageF
 	VK_ASSERT((stage & (stage - 1)) == 0);
 
 	auto handle = allocate_query(cmd);
-	table.vkCmdWriteTimestamp2(cmd, stage, handle->get_query_pool(), handle->get_query_pool_index());
+
+	if (device->get_device_features().vk13_features.synchronization2)
+	{
+		table.vkCmdWriteTimestamp2(cmd, stage, handle->get_query_pool(), handle->get_query_pool_index());
+	}
+	else
+	{
+		table.vkCmdWriteTimestamp(cmd, VkPipelineStageFlagBits(convert_vk_src_stage2(stage)),
+			handle->get_query_pool(), handle->get_query_pool_index());
+	}
 	return handle;
 }
 
