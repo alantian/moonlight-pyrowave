@@ -9,6 +9,15 @@
   verified overlay (`fetch.sh --verify` / `--regenerate`) instead of a build-time patch step.
   `codec/src` is unchanged.
 
+## Unreleased — P2 iOS (backlog `ios-pyrowave-shared`)
+
+- `build/xcode-run-script.sh` (was a placeholder): builds per Apple SDK, from the committed
+  `codec/src` with no downloads, `libpyrowave.a` (Vulkan codec, volk namespaced, plus core
+  framing + LZ4 expander + LZ4) and, with `--metal`, a prepared Metal tree plus a pre-linked,
+  hidden-visibility `libpyrowave-metal.a` with an export-prefix leak check. Callers add their own
+  Metal files/patches (moonlight-ios: Apple5 decoder + `pwmtl_*` bridge). Same compile flags as
+  moonlight-ios's former `BuildScripts/build-pyrowave-codec.sh`. No change for qmake/Qt.
+
 ## Unreleased — P1 (backlog `pyrowave-shared-repo`)
 
 - Repository created. No behaviour change for any client.
