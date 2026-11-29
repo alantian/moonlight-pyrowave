@@ -19,6 +19,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PYROWAVE_REV=186f0393b77f7755953b5ecde994bb1cec2e4155
 PYROWAVE_SHA256=97c30baed03a13f505f645276c737a6e36cfa43fe272d5b1b52bc358dc4cf6c5
+# Upstream's native Metal port (codec/src/metal, macOS/iOS decoder) comes from a newer commit:
+# the bitstream is frozen as v1 and this revision decodes PYROWAVE_REV streams identically.
+PYROWAVE_METAL_REV=a32b05e03d70826b19d4d11ff74fe166ed74371b
+PYROWAVE_METAL_SHA256=38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8
 GRANITE_REV=b6cffd5ce81f540f0855e6778428483e14763d9b
 GRANITE_SHA256=52771877be6f00bff741fef3e8c0835721b2d8f045a53d2e5219187ec3863da1
 VOLK_REV=47cddf7ed97b94118a08aacb548a411188e016cc
@@ -82,14 +86,15 @@ fetch() {
 
 up="$work/upstream"
 fetch Themaister/pyrowave "$PYROWAVE_REV" "$PYROWAVE_SHA256" "$up/pyrowave"
+fetch Themaister/pyrowave "$PYROWAVE_METAL_REV" "$PYROWAVE_METAL_SHA256" "$up/pyrowave-metal"
 fetch Themaister/Granite "$GRANITE_REV" "$GRANITE_SHA256" "$up/Granite"
 fetch zeux/volk "$VOLK_REV" "$VOLK_SHA256" "$up/Granite/third_party/volk"
 fetch KhronosGroup/Vulkan-Headers "$VULKAN_HEADERS_REV" "$VULKAN_HEADERS_SHA256" \
     "$up/Granite/third_party/khronos/vulkan-headers"
 
 # Assemble the pruned tree. PyroWave: the library, its C API, the checked-in SPIR-V, the
-# bitstream spec and the upstream C API / interop tests; the Metal port, development tools,
-# evaluation data and sample assets are dropped.
+# bitstream spec, the upstream C API / interop tests and (from PYROWAVE_METAL_REV) the native
+# Metal port; development tools, evaluation data and sample assets are dropped.
 stage="$work/stage"
 mkdir -p "$stage"
 for f in CMakeLists.txt LICENSE README.md checkout_granite.sh slangmosh.sh link.T \
@@ -100,6 +105,9 @@ for f in CMakeLists.txt LICENSE README.md checkout_granite.sh slangmosh.sh link.
     cp -p "$up/pyrowave/$f" "$stage/$f"
 done
 for d in bitstream shaders pkg-config; do cp -pR "$up/pyrowave/$d" "$stage/$d"; done
+# Native Metal port from PYROWAVE_METAL_REV, without its Xcode project.
+cp -pR "$up/pyrowave-metal/metal" "$stage/metal"
+rm -rf "$stage/metal/pyrowave.xcodeproj"
 mkdir -p "$stage/eval-results"
 cp -p "$up/pyrowave/eval-results/pyrowave_regression_results.h" "$stage/eval-results/"
 

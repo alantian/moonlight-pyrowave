@@ -10,6 +10,7 @@ Upstream pins (sha256 of the codeload.github.com tar.gz; the same values are in 
   pyrowave        186f0393b77f7755953b5ecde994bb1cec2e4155  97c30baed03a13f505f645276c737a6e36cfa43fe272d5b1b52bc358dc4cf6c5  https://github.com/Themaister/pyrowave
   Granite         b6cffd5ce81f540f0855e6778428483e14763d9b  52771877be6f00bff741fef3e8c0835721b2d8f045a53d2e5219187ec3863da1  https://github.com/Themaister/Granite
   volk            47cddf7ed97b94118a08aacb548a411188e016cc  ed771f9132ea077af0abc74d29f415a81f181f83c3ac5e0f67b2f2149976fe2d  https://github.com/zeux/volk
+  pyrowave metal/ a32b05e03d70826b19d4d11ff74fe166ed74371b  38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8  (native Metal port only, see below)
   Vulkan-Headers  6802bb4733b63ed5efd3adb308a6c885ef180ea1  9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6  https://github.com/KhronosGroup/Vulkan-Headers
 (volk and Vulkan-Headers are the revisions Granite b6cffd5c pins as submodules.)
 
@@ -28,6 +29,7 @@ Patches (applied in name order with `git apply -p1` to the pruned tree):
   0007-device-frame-contexts             pyrowave_device_set_frame_contexts
   0010-deterministic-record-padding      zero decoder-ignored bits (deterministic output, LZ4 path)
   0011-macos-portability                 Darwin deadline sleeps, MoltenVK native subgroup width (Granite)
+  0012-metal-decoder-reject-short-block  0003's parser fix for the Metal port (upstream still hangs; upstreamable)
   0020-c-api-d3d11-import-check-context-timing
                                          C API edits moonlight-qt had made directly in the vendored
                                          tree (D3D11 import check, decode context timing, NT handles only)
@@ -41,9 +43,18 @@ Patches (applied in name order with `git apply -p1` to the pruned tree):
 Patch headers 0006/0010 mention scripts/regenerate-pyrowave-*.py: those helpers now live in
 codec/scripts/ (paths default to codec/src/shaders).
 
+codec/src/metal comes from pyrowave a32b05e (upstream's native Metal port, API 1.0), newer than
+the rest. The bitstream was frozen as v1 on 2026-10-03 without changing the format; this
+revision's Metal decoder decodes 186f0393 streams identically to the Vulkan decoder (P0
+evidence: bit-identical to the 186f0393 Metal decoder, within 1 LSB at 8 bits of Vulkan
+compute). Its Xcode project is dropped. codec/metal/pyrowave_metal_symbols.h (ours) renames
+the Metal port's symbols (pyrowave_mtl_*, PyroWaveMetal::) so it links next to the Vulkan
+library; build/pyrowave-metal.pri force-includes it.
+
 Pruning (same as moonlight-qt's former pyrowave/vendor-pyrowave.ps1): pyrowave library, C API,
-SPIR-V, bitstream spec and C API tests; the upstream Metal port, dev tools, eval data (except
-eval-results/pyrowave_regression_results.h, used by core/pyrowavebitrate.h) and samples are
-dropped. Granite: application compiler ecs event filesystem math path threading toolchains
+SPIR-V, bitstream spec, C API tests and metal/ (from the Metal revision, minus its Xcode
+project); dev tools, eval data (except eval-results/pyrowave_regression_results.h, used by
+core/pyrowavebitrate.h) and samples are dropped. Granite: application compiler ecs event filesystem math path threading toolchains
 util vulkan video + third_party/{dirent,renderdoc,stb,volk} + khronos/vulkan-headers (C headers
-only). All files 0644, no empty directories.
+only). All files 0644 (moonlight-qt had metal/shaders/transpile.sh as 0755; content
+identical), no empty directories.

@@ -17,6 +17,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `codec/fetch.sh` | pinned, checksummed fetch + prune + patch; `--verify` / `--regenerate` / `--out DIR [--android]` |
 | `codec/src/` | **generated** patched codec tree, committed so builds work offline; never edit by hand |
 | `codec/src.sha256` | tree hash of `codec/src` (checked offline by `tests/run.sh`) |
+| `codec/metal/pyrowave_metal_symbols.h` | renames the native Metal port's symbols (`pyrowave_mtl_*`) so it links next to the Vulkan library |
 | `codec/volk_platform.c` | volk wrapper TU (platform surface defines for that one file) |
 | `codec/scripts/` | SPIR-V bank regenerators used to produce patches 0006 / 0010 |
 | `core/pyrowaveframing.*` | frame parser: record + length-prefixed framing, partial frames, host resolution cap |
@@ -26,6 +27,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `core/pyrowavepacketlosswarning.h` | severe packet-loss warning state machine |
 | `third_party/lz4/` | LZ4 v1.10.0 (BSD-2-Clause), unmodified |
 | `build/pyrowave.pri` | qmake: codec sources (static-lib subproject) |
+| `build/pyrowave-metal.pri` | qmake: native Metal decoder (`codec/src/metal`, ARC, symbol renaming) |
 | `build/pyrowave-core.pri` | qmake: core include path + policy headers |
 | `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
 | `build/Android.mk`, `build/xcode-run-script.sh` | placeholders for P2 (Android / iOS adoption) |
@@ -35,9 +37,10 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 ## How clients consume it
 
 - **moonlight-qt** (submodule `moonlight-pyrowave/`): `pyrowave/pyrowave.pro` includes
-  `build/pyrowave.pri`; `app/app.pro` includes `build/pyrowave-core.pri` always and
+  `build/pyrowave.pri`, `pyrowave/metal/pyrowave-metal.pro` (macOS) includes
+  `build/pyrowave-metal.pri`; `app/app.pro` includes `build/pyrowave-core.pri` always and
   `build/pyrowave-framing.pri` when PyroWave is enabled; the app includes `codec/src` for
-  `pyrowave.h`. The LZ4 license shown by `moonlight --lz4-license` comes from `third_party/lz4`.
+  `pyrowave.h` / `metal/pyrowave_metal.h` and `codec/metal` for the symbols header. The LZ4 license shown by `moonlight --lz4-license` comes from `third_party/lz4`.
 - **moonlight-android / moonlight-ios**: P2 (see `build/Android.mk`, `build/xcode-run-script.sh`).
 
 Clients include core headers by bare name (`#include "pyrowaveframing.h"`).

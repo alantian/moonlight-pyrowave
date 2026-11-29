@@ -5,11 +5,13 @@
 - Repository created. No behaviour change for any client.
 - Codec: pyrowave 186f0393, Granite b6cffd5c; patch set 0001–0011 copied byte for byte from
   moonlight-qt, plus 0020 capturing the C API edits moonlight-qt had made directly in its
-  vendored tree, plus Android's Delos Granite patch kept separately (`patches/android/`).
+  vendored tree, plus 0012 (Metal), plus Android's Delos Granite patch kept separately (`patches/android/`).
   `codec/fetch.sh` rebuilds `codec/src` from checksummed tarballs; the result is byte-identical
   to moonlight-qt's former `pyrowave/pyrowave` (and, with `--android`, to moonlight-android's
   vendored tree minus `eval-results/`).
-- Core moved from moonlight-qt vibe 06ad674d: framing (with the host resolution cap and the
+- Native Metal port (`codec/src/metal`) from pyrowave a32b05e + 0012 (short-block reject), the
+  symbol-renaming header and `build/pyrowave-metal.pri`, as on moonlight-qt vibe 0924e559.
+- Core moved from moonlight-qt vibe 06ad674d (unchanged at 0924e559): framing (with the host resolution cap and the
   gated LZ4 group path), LZ4 v1.10.0, bitrate / bandwidth / link / calibration policy, packet
   loss warning.
 - qmake glue (`build/*.pri`); Android / Xcode placeholders.
