@@ -5,7 +5,9 @@ Run in the development container with glslangValidator and spirv-val on PATH.
 The other shaders and their reflection are preserved. Descriptor bindings and
 push constants are unchanged; specialization ID 0 is the only reflection change.
 Full upstream slangmosh regeneration remains supported by slangmosh.json.
+Use --shaders PATH to update another tree's shaders directory (default: codec/src/shaders).
 """
+import argparse
 from pathlib import Path
 import re
 import struct
@@ -15,7 +17,9 @@ import tempfile
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    shaders = root / "src/shaders"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shaders", type=Path, default=root / "src/shaders")
+    shaders = parser.parse_args().shaders.resolve()
     header = shaders / "slangmosh.hpp"
     text = header.read_text()
     bank_match = re.search(r"static const uint32_t spirv_bank\[\] =\s*\{(.*?)\n\};", text, re.S)

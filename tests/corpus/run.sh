@@ -6,7 +6,13 @@
 #
 # Checks, for every corpus stream (tests/corpus/expected.txt) and feeding mode (whole, records,
 # partial; see feed.hpp):
-#   1. Vulkan compute path: decoded planes are BIT-EXACT to the 186f0393 reference (sha256)
+#   1. Vulkan compute path: decoded planes are BIT-EXACT to the 186f0393 reference decoder run on
+#      the SAME device. The reference is built live from this repo's history (git archive of
+#      REF_COMMIT's codec/src = pyrowave 186f0393 + patches, the host's decoder), so the gate is
+#      device-independent: FP16 / subgroup-size variants may legitimately give other bits on other
+#      GPUs, but both trees must agree on any one GPU. expected.txt (sha256 recorded on MoltenVK,
+#      Apple M4 Max) is informational: a mismatch only warns. Without the history (shallow clone,
+#      tarball) the gate falls back to expected.txt and a mismatch fails only with PW_CORPUS=1.
 #   2. Vulkan fragment path: within tolerance of 1
 #   3. macOS only, native Metal decoder (codec/src/metal as moonlight-qt builds it): within tolerance
 #   4. the crafted duplicate zero-length block (malformed-dup-zero-length-block.pw) is rejected by
@@ -24,6 +30,8 @@
 #   OUT=<dir>       build + scratch directory (default <repo>/out/corpus)
 #   PW_CORPUS=1     a missing toolchain / Vulkan device is a failure instead of a skip
 #   PW_CORPUS_METAL=0  skip the Metal decoder on macOS
+#   PW_CORPUS_REF=<commit>  commit whose codec/src is the reference decoder (default a454f5b,
+#                   the last commit pinning pyrowave 186f0393)
 # Exit: 0 pass, 1 failure, 77 skipped (no cmake / compiler / Vulkan device).
 set -uo pipefail
 
@@ -72,6 +80,33 @@ vkinc="$src/Granite/third_party/khronos/vulkan-headers/include"
     -L"$OUT/codec" -lpyrowave-shared -Wl,-rpath,"$OUT/codec" -o "$OUT/corpus_decode_vk" || { echo "harness build FAILED"; exit 1; }
 "$CXX" -std=c++17 -O2 -Wall -I"$here" "$here/corpus_cmp.cpp" -o "$OUT/corpus_cmp" || { echo "harness build FAILED"; exit 1; }
 
+# Reference decoder: the host's codec revision, from git history (offline, no network).
+REF_COMMIT="${PW_CORPUS_REF:-a454f5b}"
+have_ref=0
+if git -C "$repo" rev-parse -q --verify "$REF_COMMIT^{commit}" >/dev/null 2>&1; then
+    echo "== build reference decoder (codec/src at $REF_COMMIT, pyrowave 186f0393)"
+    refsrc="$OUT/ref-src"
+    stamp="$(git -C "$repo" rev-parse "$REF_COMMIT^{commit}")"
+    if [ "$(cat "$refsrc/.commit" 2>/dev/null)" != "$stamp" ]; then
+        rm -rf "$refsrc" && mkdir -p "$refsrc"
+        git -C "$repo" archive "$REF_COMMIT" codec/src | tar -x -C "$refsrc" || { echo "reference extract FAILED"; exit 1; }
+        echo "$stamp" >"$refsrc/.commit"
+    fi
+    rs="$refsrc/codec/src"
+    if ! cmake -S "$rs" -B "$OUT/ref-codec" -DCMAKE_BUILD_TYPE=Release >"$OUT/ref-configure.log" 2>&1 ||
+       ! cmake --build "$OUT/ref-codec" --target pyrowave-shared -j "$(ncpu)" >"$OUT/ref-build.log" 2>&1; then
+        tail -30 "$OUT/ref-build.log" 2>/dev/null; echo "reference codec build FAILED"; exit 1
+    fi
+    "$CXX" -std=c++17 -O2 -Wall -I"$rs" -I"$rs/Granite/third_party/khronos/vulkan-headers/include" -I"$here" \
+        "$here/corpus_decode_vk.cpp" -L"$OUT/ref-codec" -lpyrowave-shared -Wl,-rpath,"$OUT/ref-codec" \
+        -o "$OUT/corpus_decode_ref" || { echo "reference harness build FAILED"; exit 1; }
+    have_ref=1
+else
+    echo "WARNING: reference commit $REF_COMMIT is not in this repository's history (shallow clone?)."
+    echo "         Falling back to expected.txt, recorded on MoltenVK / Apple M4 Max; other GPUs may"
+    echo "         differ legitimately. Run the gate from a full clone for the device-independent check."
+fi
+
 "$OUT/corpus_decode_vk" --probe >"$OUT/probe.log" 2>&1
 case $? in
     0) ;;
@@ -79,7 +114,7 @@ case $? in
     *) tail -5 "$OUT/probe.log"; echo "Vulkan probe FAILED"; exit 1 ;;
 esac
 
-pass=0 fail=0
+pass=0 fail=0 warn=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL $*"; }
 
@@ -134,7 +169,17 @@ for tag in $tags; do
             bad "$tag $mode vulkan-compute: $(tail -1 "$ref.log")"; continue
         fi
         got="$(sha256 "$ref")"
-        if [ "$got" = "$want" ]; then ok; else bad "$tag $mode vulkan-compute: not bit-exact to 186f0393 ($got)"; fi
+        if [ "$have_ref" = 1 ]; then
+            r186="$dec/${tag}_${mode}_ref186f.yuv"
+            # shellcheck disable=SC2086
+            if ! "$OUT/corpus_decode_ref" $W $H $C $D $mode compute "$r186" $frames >"$r186.log" 2>&1; then
+                bad "$tag $mode reference decoder: $(tail -1 "$r186.log")"
+            elif cmp -s "$r186" "$ref"; then ok
+            else bad "$tag $mode vulkan-compute: not bit-exact to the 186f0393 decoder on this device"; fi
+            [ "$got" = "$want" ] || warn=$((warn + 1))
+        elif [ "$got" = "$want" ]; then ok
+        elif [ "${PW_CORPUS:-}" = 1 ]; then bad "$tag $mode vulkan-compute: differs from the recorded MoltenVK reference ($got)"
+        else warn=$((warn + 1)); echo "WARN $tag $mode vulkan-compute: differs from the recorded MoltenVK reference"; fi
 
         f="$dec/${tag}_${mode}_fragment.yuv"
         # shellcheck disable=SC2086
@@ -164,5 +209,10 @@ fi
 
 paths="vulkan compute (bit-exact) + fragment"
 [ "$metal" = 1 ] && paths="$paths + metal"
+if [ "$have_ref" = 1 ]; then paths="$paths; compute vs live 186f0393 reference"; else paths="$paths; compute vs expected.txt"; fi
 echo "v1 corpus [$paths]: $pass passed, $fail failed"
+if [ "$warn" != 0 ]; then
+    echo "note: $warn compute decodes differ from expected.txt (recorded on MoltenVK / Apple M4 Max);"
+    echo "      informational only when the live reference ran (another GPU may round differently)"
+fi
 [ "$fail" = 0 ] || exit 1

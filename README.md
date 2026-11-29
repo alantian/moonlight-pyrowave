@@ -58,7 +58,8 @@ Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 - `codec/src` changes only through `codec/patches` + `codec/fetch.sh --regenerate`.
 - The codec pin (today pyrowave a32b05e) moves only **within bitstream v1** (frozen upstream
   2026-10-03), and only when the v1 compatibility corpus (`tests/corpus/run.sh`: payloads from the
-  host's 186f0393 encoder, reference decode hashes) decodes bit-exactly on Vulkan compute and
+  host's 186f0393 encoder) decodes on Vulkan compute bit-exactly like the 186f0393 decoder built
+  live on the same GPU (hashes recorded on MoltenVK are informational), and
   within tolerance on the fragment path and the native Metal decoder. The host (Vibeshine) does
   not have to move with us. A header/library pair must always come from one revision (the CPU
   P16 format enums changed value between 186f0393 + our old 0004 and upstream's C API 1.0).
