@@ -85,8 +85,9 @@ Then set the bitrate (next section) and start or reconnect the stream.
 
 ## Settings
 
-The PyroWave-only settings on the PC appear when **Video codec** is PyroWave. On Android, iPhone,
-iPad and Apple TV they are always listed.
+The PyroWave-only settings on the PC appear when **Video codec** is PyroWave. On Android and Apple TV
+they are always listed. On iPhone and iPad they are always listed but greyed out until **Preferred
+Codec** is PyroWave.
 
 | Setting | PC (Qt) | Android | iPhone / iPad | Apple TV | Default | What it does |
 |---|---|---|---|---|---|---|
@@ -153,9 +154,11 @@ appears only for hosts that advertise PyroWave.
    intro also shows the saved result. Press **Start**, or **Forget Calibration** to drop the
    saved pace.
 2. **Calibrating PyroWave Link** shows progress (**Stop** cancels).
-3. **PyroWave Link Calibrated** shows the result, for example "Calibrated frame pace *N* Mbps
-   (budget *M* Mbps at *F* FPS, …)". Later PyroWave streams to this host ask it to pace frames at
-   that speed. On iOS/tvOS, if **PyroWave Bitrate** is above the confirmed budget, the result
+3. **PyroWave Link Calibrated** shows the result, for example "*host* → this device: confirmed
+   *M* Mbps including FEC (…). Frame pacing: *N* Mbps confirmed on this *L* Mbps path. …". Later
+   PyroWave streams to this host ask it to pace frames at that speed, and the next calibration
+   intro shows the saved summary ("Calibrated frame pace *N* Mbps …"). If your bitrate (Android:
+   **Video bitrate**; iOS/tvOS: **PyroWave Bitrate**) is above the confirmed budget, the result
    also tells you the highest safe value.
 
 The pace is stored **per host** on these clients. Calibration doesn't change your bitrate there;
@@ -196,7 +199,7 @@ Reduce your bitrate" warning, never in place of it.
 | Fine detail or text shimmers; *frames with missing packets* rises; the severe-loss warning shows | Packets are being lost. Lower the bitrate, run [calibration](#link-calibration), or on the PC lower **Packet speed (Mbps)**. Use wired Ethernet at both ends. On Windows, press **Fix it** if the receive-buffer warning shows. Optionally turn on **Hold Last Good PyroWave Frame** to hide short loss bursts. |
 | Stutter at high resolution / frame rate | The device can't decode fast enough. On the PC, run the decoder step of calibration: it lowers the bitrate until the device keeps up, or marks the format *Can't keep up*. Lower the resolution, frame rate or bitrate. On Linux, readback/upload can limit the frame rate. On Android, try **PyroWave late frames** = *Smoother*. |
 | Launch warning that the bitrate exceeds the wired link (PC) | Lower **Video bitrate** below the link figure shown, or calibrate. |
-| "The host is sending PyroWave video at a size this … can't decode" | The host limits the stream resolution (Sunshine's `max_stream_resolution`). The clients follow such a cap, and this message means they couldn't. Lower the streaming resolution to the host's limit, or raise the limit on the host. |
+| "The host is sending PyroWave video at a size this … decode" | The host limits the stream resolution (Sunshine's `max_stream_resolution`). The clients follow such a cap, and this message means they couldn't. Lower the streaming resolution to the host's limit, or raise the limit on the host. |
 | Calibrate entry missing, or it explains instead of testing | The host doesn't advertise PyroWave or the UDP test, is offline or unpaired, or is streaming. See [Link calibration](#link-calibration). |
 | "Measured … Mbps, but frame pacing cannot be calibrated …" | Neither end knows its wired link speed. Connect at least one end by Ethernet. |
 | No 4:4:4 or HDR on iPhone / iPad / Apple TV | The device uses the MoltenVK fallback (GPU older than A12), which is 8-bit 4:2:0. HDR also needs an HDR10 display. |
@@ -221,10 +224,9 @@ MPEG-2 codec bit as PyroWave.
 
 ---
 
-Availability: the PC and Android **Hold Last Good PyroWave Frame**, and the severe packet-loss
-warning on Android and iOS/tvOS, arrive with the client releases that include the shared
-hold-last-frame policy (`core/pyrowaveholdlastframe.h`). iPhone/iPad/Apple TV already have hold
-last good frame, and the PC already has the packet-loss warning.
+Availability: **Hold Last Good PyroWave Frame** and the severe packet-loss warning are on every
+client (shared policy `core/pyrowaveholdlastframe.h`), starting with the releases after qt
+v6.2.0-vibe.4, android v12.2-vibe.2 and ios v9.0.2-vibe.3.
 
 Sources: the settings and texts above come from each client's `vibe` branch (Qt
 `app/gui/SettingsView.qml`, `app/settings/streamingpreferences.*`; Android
