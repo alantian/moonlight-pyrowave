@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — P3a (backlog `pyrowave-shared-features`)
+
+- `core/pyrowaveholdlastframe.h`: the "Hold Last Good PyroWave Frame" decision (from
+  aixile/moonlight-ios: drop frames with missing packets for up to 100 ms after the last complete
+  frame, then decode partial frames again), with the shared setting key `pyroWaveHoldLastFrame`,
+  label and default (off). Used by Qt, Android and iOS; presenting stays per client.
+- `core/pyrowavepacketlosswarning.h` is now used by all three clients (iOS, Android added).
+
 ## Unreleased — P2 Android (backlog `and-pyrowave-shared`)
 
 - `build/Android.mk`: ndk-build modules `pyrowave-shared` (same sources, defines and ABIs as

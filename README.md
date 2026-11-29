@@ -25,6 +25,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `core/pyrowavebitrate.h`, `pyrowavebandwidth.h` | bitrate model (author's regression) and wire budget model |
 | `core/pyrowavelinkpolicy.h`, `pyrowavecalibrationpolicy.h` | UDP probe grading/search, calibration targets |
 | `core/pyrowavepacketlosswarning.h` | severe packet-loss warning state machine |
+| `core/pyrowaveholdlastframe.h` | "Hold Last Good PyroWave Frame" policy (setting key/default, 100 ms limit) |
 | `third_party/lz4/` | LZ4 v1.10.0 (BSD-2-Clause), unmodified |
 | `build/pyrowave.pri` | qmake: codec sources (static-lib subproject) |
 | `build/pyrowave-metal.pri` | qmake: native Metal decoder (`codec/src/metal`, ARC, symbol renaming) |
