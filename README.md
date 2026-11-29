@@ -6,6 +6,8 @@ and moonlight-ios. Each client consumes it as a git submodule, like
 moonlight-common-c. Maintained from `alantian/moonlight-workspace`; design and evidence in
 that repo's `docs/pyrowave-unified.md`.
 
+Using PyroWave (settings, calibration, troubleshooting): **[docs/USER-GUIDE.md](docs/USER-GUIDE.md)**.
+
 Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by `tests/run.sh`).
 
 ## Layout
@@ -34,6 +36,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/xcode-run-script.sh` | Xcode: builds `libpyrowave.a` (Vulkan codec + core framing/LZ4) and optionally a symbol-isolated `libpyrowave-metal.a` per Apple SDK, offline from `codec/src` |
 | `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors), then the v1 corpus |
 | `tests/corpus/` | v1 codec compatibility corpus: host-encoder (186f0393) payloads, expected decode hashes, Vulkan/Metal decode harness (`run.sh`; skipped without a Vulkan device), generator in `tools/` |
+| `docs/USER-GUIDE.md` | **user guide**: PyroWave settings per client, link calibration, overlay, troubleshooting (linked from each client README) |
 | `docs/compression.md` | LZ4 transport summary |
 
 ## How clients consume it
