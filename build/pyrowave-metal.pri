@@ -1,5 +1,5 @@
-# Upstream's native Metal PyroWave decoder (codec/src/metal, upstream a32b05e: decodes the
-# same frozen v1 bitstream as the 186f0393 Vulkan library; see codec/VENDOR.txt), for a
+# Upstream's native Metal PyroWave decoder (codec/src/metal, same pyrowave revision as the
+# Vulkan library; decodes the frozen v1 bitstream, see codec/VENDOR.txt), for a
 # qmake static-lib subproject (moonlight-qt pyrowave/metal/pyrowave-metal.pro).
 # Only the decoder is built; the shaders are MSL embedded in a committed header and compiled
 # at runtime, so no shader tools are needed.

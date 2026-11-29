@@ -225,10 +225,10 @@ compile() {
     case "$source_file" in
         "$lz4"/*.c)
             "$clang" -x c -std=gnu11 -target "$target" -isysroot "$sysroot" -O2 -DNDEBUG \
-                -fvisibility=hidden -c "$source_file" -o "$object" ;;
+                -fvisibility=hidden -DLZ4LIB_VISIBILITY= -c "$source_file" -o "$object" ;;
         "$core"/*)
             "$clang" -x c++ -std=c++17 -target "$target" -isysroot "$sysroot" -O2 -DNDEBUG \
-                -fvisibility=hidden -fvisibility-inlines-hidden -I"$core" \
+                -fvisibility=hidden -fvisibility-inlines-hidden -DLZ4LIB_VISIBILITY= -I"$core" \
                 -c "$source_file" -o "$object" ;;
         *)
             # Namespace volk's Vulkan pointers to avoid colliding with MoltenVK.

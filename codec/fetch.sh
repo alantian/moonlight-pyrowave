@@ -7,28 +7,24 @@
 #   --regenerate   replace codec/src with the rebuilt tree (after editing VENDOR pins or patches)
 #   --out DIR      write the rebuilt tree to DIR (must not exist), leave codec/src alone
 #   --tree-hash    print the tree hash of codec/src (offline; compared with codec/src.sha256)
-#   --android      also apply the Android-only patches in codec/patches/android (with --out)
-#
-# The Android-only patches are also applied to a copy of the tree; the files they change are
-# committed as an overlay, codec/src-android (same relative paths), which build/Android.mk compiles
-# in place of codec/src's. --verify checks it and --regenerate rewrites it with codec/src.
+#   --android      also apply Android-only patches in codec/patches/android (with --out; there are
+#                  none since the a32b05e bump, the flag is kept for existing callers)
 # Env: PYROWAVE_CACHE  tarball cache (default ${XDG_CACHE_HOME:-~/.cache}/moonlight-pyrowave)
 #
 # The pins and sha256 sums below are the single source of truth; codec/VENDOR.txt documents them.
-# The prune lists mirror moonlight-qt's former pyrowave/vendor-pyrowave.ps1 so the result is
-# byte-identical to the tree Qt vendored before the move (pyrowave 186f0393 + codec/patches/*.patch).
+# The prune lists mirror moonlight-qt's former pyrowave/vendor-pyrowave.ps1.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-PYROWAVE_REV=186f0393b77f7755953b5ecde994bb1cec2e4155
-PYROWAVE_SHA256=97c30baed03a13f505f645276c737a6e36cfa43fe272d5b1b52bc358dc4cf6c5
-# Upstream's native Metal port (codec/src/metal, macOS/iOS decoder) comes from a newer commit:
-# the bitstream is frozen as v1 and this revision decodes PYROWAVE_REV streams identically.
-PYROWAVE_METAL_REV=a32b05e03d70826b19d4d11ff74fe166ed74371b
-PYROWAVE_METAL_SHA256=38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8
-GRANITE_REV=b6cffd5ce81f540f0855e6778428483e14763d9b
-GRANITE_SHA256=52771877be6f00bff741fef3e8c0835721b2d8f045a53d2e5219187ec3863da1
+# Bitstream v1 (frozen upstream 2026-10-03). The pin may move only within v1, gated by the
+# frozen corpus in tests/corpus (see codec/VENDOR.txt).
+PYROWAVE_REV=a32b05e03d70826b19d4d11ff74fe166ed74371b
+PYROWAVE_SHA256=38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8
+# GRANITE_COMMIT of PYROWAVE_REV's checkout_granite.sh; volk and Vulkan-Headers are the
+# submodule revisions that Granite commit pins.
+GRANITE_REV=53090429539bf3404250d18fe58db971f0907c04
+GRANITE_SHA256=51765130fa3a476e1a7c82d1656d9d5f58a53a2e7642483df9b09d0d7dd8d7a8
 VOLK_REV=47cddf7ed97b94118a08aacb548a411188e016cc
 VOLK_SHA256=ed771f9132ea077af0abc74d29f415a81f181f83c3ac5e0f67b2f2149976fe2d
 VULKAN_HEADERS_REV=6802bb4733b63ed5efd3adb308a6c885ef180ea1
@@ -42,7 +38,7 @@ while [ $# -gt 0 ]; do
         --regenerate) mode=regenerate ;;
         --out) mode=out; out="${2:?--out needs a directory}"; shift ;;
         --android) android=1 ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -90,15 +86,14 @@ fetch() {
 
 up="$work/upstream"
 fetch Themaister/pyrowave "$PYROWAVE_REV" "$PYROWAVE_SHA256" "$up/pyrowave"
-fetch Themaister/pyrowave "$PYROWAVE_METAL_REV" "$PYROWAVE_METAL_SHA256" "$up/pyrowave-metal"
 fetch Themaister/Granite "$GRANITE_REV" "$GRANITE_SHA256" "$up/Granite"
 fetch zeux/volk "$VOLK_REV" "$VOLK_SHA256" "$up/Granite/third_party/volk"
 fetch KhronosGroup/Vulkan-Headers "$VULKAN_HEADERS_REV" "$VULKAN_HEADERS_SHA256" \
     "$up/Granite/third_party/khronos/vulkan-headers"
 
 # Assemble the pruned tree. PyroWave: the library, its C API, the checked-in SPIR-V, the
-# bitstream spec, the upstream C API / interop tests and (from PYROWAVE_METAL_REV) the native
-# Metal port; development tools, evaluation data and sample assets are dropped.
+# bitstream spec, the upstream C API / interop tests and the native Metal port; development
+# tools, evaluation data and sample assets are dropped.
 stage="$work/stage"
 mkdir -p "$stage"
 for f in CMakeLists.txt LICENSE README.md checkout_granite.sh slangmosh.sh link.T \
@@ -109,8 +104,8 @@ for f in CMakeLists.txt LICENSE README.md checkout_granite.sh slangmosh.sh link.
     cp -p "$up/pyrowave/$f" "$stage/$f"
 done
 for d in bitstream shaders pkg-config; do cp -pR "$up/pyrowave/$d" "$stage/$d"; done
-# Native Metal port from PYROWAVE_METAL_REV, without its Xcode project.
-cp -pR "$up/pyrowave-metal/metal" "$stage/metal"
+# Native Metal port (macOS/iOS decoder), without its Xcode project.
+cp -pR "$up/pyrowave/metal" "$stage/metal"
 rm -rf "$stage/metal/pyrowave.xcodeproj"
 mkdir -p "$stage/eval-results"
 cp -p "$up/pyrowave/eval-results/pyrowave_regression_results.h" "$stage/eval-results/"
@@ -139,31 +134,11 @@ find "$stage" -depth -type d -empty -exec rmdir {} \;
 
 # Local patches, in name order. Each one documents why it exists. GIT_CEILING_DIRECTORIES keeps
 # git apply from resolving paths against an enclosing repository.
-apply() { local dir="$1"; shift; GIT_CEILING_DIRECTORIES="$work" git -C "$dir" apply --whitespace=nowarn "$@"; }
-for p in "$here"/patches/*.patch; do apply "$stage" -p1 "$p"; done
-
-# Android-only patches, on a copy. Android's patches were written against
-# app/src/main/jni/pyrowave/pyrowave/ (6 dirs + a/).
-astage="$work/stage-android"
-cp -pR "$stage" "$astage"
-for p in "$here"/patches/android/*.patch; do
-    if [ -e "$p" ]; then apply "$astage" -p7 "$p"; fi
-done
-# The overlay: every file the Android patches changed or added (they may not delete any).
-overlay="$work/src-android"
-mkdir -p "$overlay"
-diff -rq "$stage" "$astage" >"$work/android.txt" || true
-while IFS= read -r line; do
-    case "$line" in
-        "Files $stage/"*" and $astage/"*" differ") rel="${line#Files $stage/}"; rel="${rel%% and $astage/*}" ;;
-        "Only in $astage"*) dir="${line#Only in $astage}"; dir="${dir%%: *}"; dir="${dir#/}"
-                            rel="${dir:+$dir/}${line##*: }" ;;
-        *) echo "Android patches may only change or add files: $line" >&2; exit 1 ;;
-    esac
-    mkdir -p "$overlay/$(dirname "$rel")"
-    cp -pR "$astage/$rel" "$overlay/$rel"
-done <"$work/android.txt"
-if [ "$android" = 1 ]; then stage="$astage"; fi
+apply() { GIT_CEILING_DIRECTORIES="$work" git -C "$stage" apply --whitespace=nowarn "$@"; }
+for p in "$here"/patches/*.patch; do apply -p1 "$p"; done
+if [ "$android" = 1 ]; then
+    for p in "$here"/patches/android/*.patch; do [ -e "$p" ] || continue; apply -p1 "$p"; done
+fi
 
 case "$mode" in
     verify)
@@ -180,15 +155,6 @@ case "$mode" in
             head -50 "$work/diff.txt" >&2
             echo "codec/src DRIFTED from the pinned sources + patches (run codec/fetch.sh --regenerate)" >&2
             exit 1
-        fi
-        mkdir -p "$work/empty"
-        if diff -r "$overlay" "$( [ -d "$here/src-android" ] && echo "$here/src-android" || echo "$work/empty")" \
-                >"$work/diff.txt" 2>&1; then
-            echo "codec/src-android matches the Android-only patches"
-        else
-            head -50 "$work/diff.txt" >&2
-            echo "codec/src-android DRIFTED from codec/patches/android (run codec/fetch.sh --regenerate)" >&2
-            exit 1
         fi ;;
     regenerate)
         rm -rf "$here/src.old"
@@ -196,12 +162,7 @@ case "$mode" in
         mv "$stage" "$here/src"
         rm -rf "$here/src.old"
         tree_hash "$here/src" >"$here/src.sha256"
-        echo "regenerated codec/src ($(cat "$here/src.sha256"))"
-        rm -rf "$here/src-android"
-        if [ -n "$(ls -A "$overlay")" ]; then
-            mv "$overlay" "$here/src-android"
-            echo "regenerated codec/src-android ($(cd "$here/src-android" && find . -type f | wc -l | tr -d ' ') files)"
-        fi ;;
+        echo "regenerated codec/src ($(cat "$here/src.sha256"))" ;;
     out)
         mkdir -p "$(dirname "$out")"
         mv "$stage" "$out"

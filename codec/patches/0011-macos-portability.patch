@@ -9,7 +9,7 @@ MoltenVK and ranges that contain its native subgroup width. Native GPU
 roundtrip and coefficient comparisons validate the Apple Silicon path.
 
 diff --git a/Granite/util/timer.cpp b/Granite/util/timer.cpp
-index a1408352..5c2d954c 100644
+index a140835..5c2d954 100644
 --- a/Granite/util/timer.cpp
 +++ b/Granite/util/timer.cpp
 @@ -138,6 +138,20 @@ void sleep_until_nsecs(int64_t timepoint)
@@ -34,10 +34,10 @@ index a1408352..5c2d954c 100644
  	constexpr auto timebase = CLOCK_MONOTONIC;
  	struct timespec ts = {};
 diff --git a/Granite/vulkan/command_buffer.cpp b/Granite/vulkan/command_buffer.cpp
-index 9f2534de..67371aaf 100644
+index c7a020c..2c60af1 100644
 --- a/Granite/vulkan/command_buffer.cpp
 +++ b/Granite/vulkan/command_buffer.cpp
-@@ -1254,6 +1254,13 @@ bool CommandBuffer::setup_subgroup_size_control(
+@@ -1360,6 +1360,13 @@ bool CommandBuffer::setup_subgroup_size_control(
  	}
  	else
  	{
@@ -52,10 +52,10 @@ index 9f2534de..67371aaf 100644
  
  		// Pick a fixed subgroup size. Prefer smallest subgroup size.
 diff --git a/Granite/vulkan/device.cpp b/Granite/vulkan/device.cpp
-index 11aeadbd..404eedaa 100644
+index ee4298c..60c8d53 100644
 --- a/Granite/vulkan/device.cpp
 +++ b/Granite/vulkan/device.cpp
-@@ -5872,6 +5872,13 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
+@@ -5954,6 +5954,13 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
  	}
  
  	// We need requiredSubgroupSizeStages support here.

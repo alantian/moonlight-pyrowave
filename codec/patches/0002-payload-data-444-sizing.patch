@@ -4,7 +4,7 @@ Size the encoder payload buffer for 4:4:4.
 worst-case payload buffer on the GPU. From Punktfunk patch 0001.
 
 diff --git a/pyrowave_encoder.cpp b/pyrowave_encoder.cpp
-index 1f841843..d32b9d75 100644
+index 571ec72..96c4c63 100644
 --- a/pyrowave_encoder.cpp
 +++ b/pyrowave_encoder.cpp
 @@ -191,8 +191,11 @@ void Encoder::Impl::init_block_meta()

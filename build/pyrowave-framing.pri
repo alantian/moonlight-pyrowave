@@ -5,6 +5,8 @@
 PYROWAVE_CORE_DIR = $$clean_path($$PWD/../core)
 PYROWAVE_LZ4_DIR = $$clean_path($$PWD/../third_party/lz4)
 INCLUDEPATH *= $$PYROWAVE_CORE_DIR
+# lz4.h makes its API default-visible unless this is defined; keep it internal to the app
+DEFINES *= LZ4LIB_VISIBILITY=
 
 SOURCES += \
     $$PYROWAVE_CORE_DIR/pyrowaveframing.cpp \
