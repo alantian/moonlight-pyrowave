@@ -30,7 +30,8 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/pyrowave-metal.pri` | qmake: native Metal decoder (`codec/src/metal`, ARC, symbol renaming) |
 | `build/pyrowave-core.pri` | qmake: core include path + policy headers |
 | `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
-| `build/Android.mk`, `build/xcode-run-script.sh` | placeholders for P2 (Android / iOS adoption) |
+| `build/xcode-run-script.sh` | Xcode: builds `libpyrowave.a` (Vulkan codec + core framing/LZ4) and optionally a symbol-isolated `libpyrowave-metal.a` per Apple SDK, offline from `codec/src` |
+| `build/Android.mk` | placeholder for P2 (Android adoption) |
 | `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors) |
 | `docs/compression.md` | LZ4 transport summary |
 
@@ -41,7 +42,13 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
   `build/pyrowave-metal.pri`; `app/app.pro` includes `build/pyrowave-core.pri` always and
   `build/pyrowave-framing.pri` when PyroWave is enabled; the app includes `codec/src` for
   `pyrowave.h` / `metal/pyrowave_metal.h` and `codec/metal` for the symbols header. The LZ4 license shown by `moonlight --lz4-license` comes from `third_party/lz4`.
-- **moonlight-android / moonlight-ios**: P2 (see `build/Android.mk`, `build/xcode-run-script.sh`).
+- **moonlight-ios** (submodule `ThirdParty/moonlight-pyrowave/`): the *Prepare PyroWave* build
+  phase (`BuildScripts/prepare-pyrowave.sh`) runs `build/xcode-run-script.sh --out Build/PyroWave
+  --metal ...` and passes its iOS-only Metal pieces (JKGiova Apple5 decoder patch + files, the
+  `pwmtl_*` bridge, `--metal-exports pwmtl_`); it keeps the MoltenVK pin itself. The app's header
+  search paths are `codec/src` (`pyrowave.h`), the Vulkan headers under `codec/src/Granite`,
+  `core/` and the prepared Metal tree `Build/PyroWave/metal`.
+- **moonlight-android**: P2 (see `build/Android.mk`).
 
 Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 
