@@ -8,6 +8,10 @@
 #   --out DIR      write the rebuilt tree to DIR (must not exist), leave codec/src alone
 #   --tree-hash    print the tree hash of codec/src (offline; compared with codec/src.sha256)
 #   --android      also apply the Android-only patches in codec/patches/android (with --out)
+#
+# The Android-only patches are also applied to a copy of the tree; the files they change are
+# committed as an overlay, codec/src-android (same relative paths), which build/Android.mk compiles
+# in place of codec/src's. --verify checks it and --regenerate rewrites it with codec/src.
 # Env: PYROWAVE_CACHE  tarball cache (default ${XDG_CACHE_HOME:-~/.cache}/moonlight-pyrowave)
 #
 # The pins and sha256 sums below are the single source of truth; codec/VENDOR.txt documents them.
@@ -38,7 +42,7 @@ while [ $# -gt 0 ]; do
         --regenerate) mode=regenerate ;;
         --out) mode=out; out="${2:?--out needs a directory}"; shift ;;
         --android) android=1 ;;
-        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -135,12 +139,31 @@ find "$stage" -depth -type d -empty -exec rmdir {} \;
 
 # Local patches, in name order. Each one documents why it exists. GIT_CEILING_DIRECTORIES keeps
 # git apply from resolving paths against an enclosing repository.
-apply() { GIT_CEILING_DIRECTORIES="$work" git -C "$stage" apply --whitespace=nowarn "$@"; }
-for p in "$here"/patches/*.patch; do apply -p1 "$p"; done
-if [ "$android" = 1 ]; then
-    # Android's patches were written against app/src/main/jni/pyrowave/pyrowave/ (6 dirs + a/).
-    for p in "$here"/patches/android/*.patch; do apply -p7 "$p"; done
-fi
+apply() { local dir="$1"; shift; GIT_CEILING_DIRECTORIES="$work" git -C "$dir" apply --whitespace=nowarn "$@"; }
+for p in "$here"/patches/*.patch; do apply "$stage" -p1 "$p"; done
+
+# Android-only patches, on a copy. Android's patches were written against
+# app/src/main/jni/pyrowave/pyrowave/ (6 dirs + a/).
+astage="$work/stage-android"
+cp -pR "$stage" "$astage"
+for p in "$here"/patches/android/*.patch; do
+    if [ -e "$p" ]; then apply "$astage" -p7 "$p"; fi
+done
+# The overlay: every file the Android patches changed or added (they may not delete any).
+overlay="$work/src-android"
+mkdir -p "$overlay"
+diff -rq "$stage" "$astage" >"$work/android.txt" || true
+while IFS= read -r line; do
+    case "$line" in
+        "Files $stage/"*" and $astage/"*" differ") rel="${line#Files $stage/}"; rel="${rel%% and $astage/*}" ;;
+        "Only in $astage"*) dir="${line#Only in $astage}"; dir="${dir%%: *}"; dir="${dir#/}"
+                            rel="${dir:+$dir/}${line##*: }" ;;
+        *) echo "Android patches may only change or add files: $line" >&2; exit 1 ;;
+    esac
+    mkdir -p "$overlay/$(dirname "$rel")"
+    cp -pR "$astage/$rel" "$overlay/$rel"
+done <"$work/android.txt"
+if [ "$android" = 1 ]; then stage="$astage"; fi
 
 case "$mode" in
     verify)
@@ -157,6 +180,15 @@ case "$mode" in
             head -50 "$work/diff.txt" >&2
             echo "codec/src DRIFTED from the pinned sources + patches (run codec/fetch.sh --regenerate)" >&2
             exit 1
+        fi
+        mkdir -p "$work/empty"
+        if diff -r "$overlay" "$( [ -d "$here/src-android" ] && echo "$here/src-android" || echo "$work/empty")" \
+                >"$work/diff.txt" 2>&1; then
+            echo "codec/src-android matches the Android-only patches"
+        else
+            head -50 "$work/diff.txt" >&2
+            echo "codec/src-android DRIFTED from codec/patches/android (run codec/fetch.sh --regenerate)" >&2
+            exit 1
         fi ;;
     regenerate)
         rm -rf "$here/src.old"
@@ -164,7 +196,12 @@ case "$mode" in
         mv "$stage" "$here/src"
         rm -rf "$here/src.old"
         tree_hash "$here/src" >"$here/src.sha256"
-        echo "regenerated codec/src ($(cat "$here/src.sha256"))" ;;
+        echo "regenerated codec/src ($(cat "$here/src.sha256"))"
+        rm -rf "$here/src-android"
+        if [ -n "$(ls -A "$overlay")" ]; then
+            mv "$overlay" "$here/src-android"
+            echo "regenerated codec/src-android ($(cd "$here/src-android" && find . -type f | wc -l | tr -d ' ') files)"
+        fi ;;
     out)
         mkdir -p "$(dirname "$out")"
         mv "$stage" "$out"
