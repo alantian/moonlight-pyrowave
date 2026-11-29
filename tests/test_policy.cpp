@@ -1,6 +1,6 @@
 // Policy vectors: bitrate model, wire bandwidth model, link (UDP probe) policy, calibration
-// policy, packet-loss warning. Golden numbers pin today's behaviour (codec 186f0393 regression
-// table); a change must be deliberate and shows up here.
+// policy, packet-loss warning. Golden numbers pin today's behaviour (codec regression table,
+// eval-results/, unchanged 186f0393 -> a32b05e); a change must be deliberate and shows up here.
 #include "pyrowavebandwidth.h"
 #include "pyrowavebitrate.h"
 #include "pyrowavecalibrationpolicy.h"

@@ -5,7 +5,7 @@ decode_packet() and the parse cursor never advances, so hostile or corrupted
 network input spins the decoder forever. From Punktfunk patch 0008.
 
 diff --git a/pyrowave_decoder.cpp b/pyrowave_decoder.cpp
-index f300dc2c..03091014 100644
+index 429ba8b..af47876 100644
 --- a/pyrowave_decoder.cpp
 +++ b/pyrowave_decoder.cpp
 @@ -214,6 +214,16 @@ bool Decoder::Impl::push_packet(const void *data_, size_t size)

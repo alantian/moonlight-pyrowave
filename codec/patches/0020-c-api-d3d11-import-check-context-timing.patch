@@ -13,12 +13,16 @@ codec/fetch.sh reproduces the tree moonlight-qt shipped, byte for byte:
   (NT handles only): moonlight-qt 47b8310d (nerdytyphanie).
 
 Client-side only (the host does not use these entry points); bitstream-neutral.
+
+Forward-ported to pyrowave a32b05e: decode_gpu_buffer_with_context_timing keeps upstream's
+new ycbcr-scaling check and thread registration; the decode_gpu_buffer wrapper sits before
+upstream's new decode_cpu_buffer_async.
 ---
 diff --git a/pyrowave-shared.def b/pyrowave-shared.def
-index d2f6fd3..69d1474 100644
+index 60c0494..b85d6dc 100644
 --- a/pyrowave-shared.def
 +++ b/pyrowave-shared.def
-@@ -9,6 +9,7 @@ EXPORTS
+@@ -10,6 +10,7 @@ EXPORTS
  	pyrowave_device_report_performance_stats
  	pyrowave_device_get_vk_device_handles
  	pyrowave_device_confirm_interop_support
@@ -27,10 +31,10 @@ index d2f6fd3..69d1474 100644
  	pyrowave_device_set_frame_contexts
  	pyrowave_device_destroy
 diff --git a/pyrowave.h b/pyrowave.h
-index a8d2f65..21a8a70 100644
+index d40f756..339e3f5 100644
 --- a/pyrowave.h
 +++ b/pyrowave.h
-@@ -206,6 +206,12 @@ pyrowave_device_set_frame_contexts(pyrowave_device device, unsigned count);
+@@ -215,6 +215,12 @@ pyrowave_device_set_frame_contexts(pyrowave_device device, unsigned count);
  PYROWAVE_PUBLIC_API bool
  pyrowave_device_confirm_interop_support(pyrowave_device device);
  
@@ -43,7 +47,7 @@ index a8d2f65..21a8a70 100644
  // All encoders and decoders must have been destroyed before destroying the device.
  PYROWAVE_PUBLIC_API void pyrowave_device_destroy(pyrowave_device device);
  ////
-@@ -634,6 +640,16 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
+@@ -670,6 +676,16 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
                                     const pyrowave_gpu_sync_operation *release,
                                     const pyrowave_gpu_buffers *buffers);
  
@@ -61,10 +65,10 @@ index a8d2f65..21a8a70 100644
  PYROWAVE_PUBLIC_API pyrowave_result
  pyrowave_decoder_decode_cpu_buffer_synchronous(pyrowave_decoder decoder, const pyrowave_cpu_buffer *buffers);
 diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
-index 920ad54..0a13acd 100644
+index 3b3d6fe..c0e254b 100644
 --- a/pyrowave_c.cpp
 +++ b/pyrowave_c.cpp
-@@ -6,12 +6,15 @@
+@@ -6,6 +6,7 @@
  #include "image.hpp"
  #include "buffer.hpp"
  #include "pyrowave.h"
@@ -72,15 +76,16 @@ index 920ad54..0a13acd 100644
  #include "pyrowave_decoder.hpp"
  #include "pyrowave_encoder.hpp"
  #include "logging.hpp"
- #include "slangmosh_scaler.hpp"
+@@ -13,6 +14,8 @@
  #include "scaler.hpp"
+ #include "thread_id.hpp"
  
 +#include <chrono>
 +
  using namespace Granite;
  using namespace Vulkan;
  using namespace PyroWave;
-@@ -349,10 +352,8 @@ static bool pyrowave_device_confirm_external_memory_support(pyrowave_device devi
+@@ -366,10 +369,8 @@ static bool pyrowave_device_confirm_external_memory_support(pyrowave_device devi
  	static const VkExternalMemoryHandleTypeFlagBits required_external_types[] = {
  #ifdef _WIN32
  		VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
@@ -91,7 +96,7 @@ index 920ad54..0a13acd 100644
  #else
  		VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT,
  		VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-@@ -399,6 +400,30 @@ static bool pyrowave_device_confirm_external_memory_support(pyrowave_device devi
+@@ -416,6 +417,30 @@ static bool pyrowave_device_confirm_external_memory_support(pyrowave_device devi
  	return true;
  }
  
@@ -122,7 +127,7 @@ index 920ad54..0a13acd 100644
  bool pyrowave_device_confirm_interop_support(pyrowave_device device)
  {
  	Util::set_thread_logging_interface(&null_logger);
-@@ -1643,17 +1668,24 @@ bool pyrowave_decoder_decode_is_ready_with_sideband(pyrowave_decoder decoder, bo
+@@ -1828,11 +1853,14 @@ bool pyrowave_decoder_decode_is_ready_with_sideband(pyrowave_decoder decoder, bo
  }
  
  pyrowave_result
@@ -130,16 +135,19 @@ index 920ad54..0a13acd 100644
 -                                   const pyrowave_gpu_sync_operation *acquire,
 -                                   const pyrowave_gpu_sync_operation *release,
 -                                   const pyrowave_gpu_buffers *buffers)
+-{
 +pyrowave_decoder_decode_gpu_buffer_with_context_timing(pyrowave_decoder decoder,
 +                                                       const pyrowave_gpu_sync_operation *acquire,
 +                                                       const pyrowave_gpu_sync_operation *release,
 +                                                       const pyrowave_gpu_buffers *buffers,
 +                                                       uint64_t *context_wait_us)
- {
++{
 +	if (context_wait_us)
 +		*context_wait_us = 0;
  	if (decoder->pyro_device->cmd && (acquire || release))
  		return PYROWAVE_ERROR_INVALID_ARGUMENT;
+ 
+@@ -1843,7 +1871,11 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
  
  	Util::set_thread_logging_interface(&null_logger);
  	auto *device = decoder->device;
@@ -150,8 +158,8 @@ index 920ad54..0a13acd 100644
 +			std::chrono::steady_clock::now() - before_context).count();
  
  	WrappedViewBuffers transient_views = {};
- 	const WrappedViewBuffers *views = nullptr;
-@@ -1747,6 +1779,15 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
+ 	WrappedViewBuffers *views = nullptr;
+@@ -1939,6 +1971,15 @@ pyrowave_decoder_decode_gpu_buffer(pyrowave_decoder decoder,
  	return PYROWAVE_SUCCESS;
  }
  
@@ -165,7 +173,7 @@ index 920ad54..0a13acd 100644
 +}
 +
  pyrowave_result
- pyrowave_decoder_decode_cpu_buffer_synchronous(pyrowave_decoder decoder, const pyrowave_cpu_buffer *buffers)
+ pyrowave_decoder_decode_cpu_buffer_async(pyrowave_decoder decoder, const pyrowave_cpu_buffer *buffers, int context_index)
  {
 diff --git a/pyrowave_d3d11_interop.hpp b/pyrowave_d3d11_interop.hpp
 new file mode 100644

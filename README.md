@@ -13,7 +13,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | Path | What |
 |---|---|
 | `codec/VENDOR.txt` | upstream pins (pyrowave, Granite, volk, Vulkan-Headers) with tarball sha256, patch table |
-| `codec/patches/*.patch` | our patch set, applied in name order (`android/` = Android-only for now) |
+| `codec/patches/*.patch` | our patch set, applied in name order (common to all clients) |
 | `codec/fetch.sh` | pinned, checksummed fetch + prune + patch; `--verify` / `--regenerate` / `--out DIR [--android]` |
 | `codec/src/` | **generated** patched codec tree, committed so builds work offline; never edit by hand |
 | `codec/src.sha256` | tree hash of `codec/src` (checked offline by `tests/run.sh`) |
@@ -32,7 +32,8 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
 | `build/xcode-run-script.sh` | Xcode: builds `libpyrowave.a` (Vulkan codec + core framing/LZ4) and optionally a symbol-isolated `libpyrowave-metal.a` per Apple SDK, offline from `codec/src` |
 | `build/Android.mk` | placeholder for P2 (Android adoption) |
-| `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors) |
+| `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors), then the v1 corpus |
+| `tests/corpus/` | v1 codec compatibility corpus: host-encoder (186f0393) payloads, expected decode hashes, Vulkan/Metal decode harness (`run.sh`; skipped without a Vulkan device), generator in `tools/` |
 | `docs/compression.md` | LZ4 transport summary |
 
 ## How clients consume it
@@ -55,11 +56,13 @@ Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 ## Update policy
 
 - `codec/src` changes only through `codec/patches` + `codec/fetch.sh --regenerate`.
-- The codec pin moves only **within bitstream v1** (frozen upstream 2026-10-03), and only when
-  the v1 compatibility corpus (host-encoder payloads + reference decodes) decodes bit-exactly on
-  Vulkan compute and within 1 LSB at 8 bits on fragment / Metal. The host (Vibeshine) does not
-  have to move with us. A header/library pair must always come from one revision (patch 0004's
-  format enums differ from upstream's later P10/P16 values).
+- The codec pin (today pyrowave a32b05e) moves only **within bitstream v1** (frozen upstream
+  2026-10-03), and only when the v1 compatibility corpus (`tests/corpus/run.sh`: payloads from the
+  host's 186f0393 encoder) decodes on Vulkan compute bit-exactly like the 186f0393 decoder built
+  live on the same GPU (hashes recorded on MoltenVK are informational), and
+  within tolerance on the fragment path and the native Metal decoder. The host (Vibeshine) does
+  not have to move with us. A header/library pair must always come from one revision (the CPU
+  P16 format enums changed value between 186f0393 + our old 0004 and upstream's C API 1.0).
 - Behaviour-changing features stay negotiated and default off (e.g. LZ4 groups are only accepted
   when the client negotiated them; stock hosts never see a difference).
 - Every change runs `tests/run.sh` (the workspace gate `tools/check-pyrowave.sh`), and each client

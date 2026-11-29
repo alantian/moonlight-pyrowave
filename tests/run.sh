@@ -6,12 +6,17 @@
 #   CC / CXX         compilers (default cc / c++)
 #   PW_SANITIZE=0    build without -fsanitize=address,undefined (default: on if the toolchain links it)
 #   PW_VERIFY_CODEC=1  also rebuild codec/src from the pinned tarballs and diff it (network/cache)
+#   PW_CORPUS=0|1    v1 codec corpus (tests/corpus/run.sh): 0 = skip, 1 = required (a missing
+#                    Vulkan device fails), unset = run when cmake + a Vulkan device are available
 #
 # Checks, in order:
 #   1. core/ has no Qt / SDL / JNI / Apple / FFmpeg / Vulkan includes (platform independence)
 #   2. every core header compiles on its own
 #   3. codec/src matches codec/src.sha256 (no hand edits to the generated tree; offline)
 #   4. unit tests: tests/test_framing.cpp (framing + LZ4 vectors), tests/test_policy.cpp
+#   5. v1 compatibility corpus: the pinned codec decodes the host encoder's (186f0393) frozen
+#      payloads bit-exactly (Vulkan compute) / within tolerance (fragment, Metal); see
+#      tests/corpus/run.sh. Skipped with a message when no Vulkan runtime is present.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,6 +81,19 @@ echo "built $OUT/pyrowave-core-tests${san:+ (ASan+UBSan)}"
 
 step "run unit tests"
 "$OUT/pyrowave-core-tests" || fail=1
+
+step "v1 codec corpus"
+if [ "${PW_CORPUS:-}" = 0 ]; then
+    echo "skipped (PW_CORPUS=0)"
+else
+    rc=0
+    OUT="$OUT/corpus" "$repo/tests/corpus/run.sh" || rc=$?
+    case $rc in
+        0) ;;
+        77) echo "(the corpus gate is required for codec pin bumps: run it where Vulkan is available)" ;;
+        *) fail=1 ;;
+    esac
+fi
 
 if [ "$fail" != 0 ]; then echo "FAILED"; exit 1; fi
 echo "all checks passed"

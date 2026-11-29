@@ -7,54 +7,70 @@ codec/src.sha256). `codec/fetch.sh --verify` rebuilds it and diffs; tests/run.sh
 tree hash offline.
 
 Upstream pins (sha256 of the codeload.github.com tar.gz; the same values are in fetch.sh):
-  pyrowave        186f0393b77f7755953b5ecde994bb1cec2e4155  97c30baed03a13f505f645276c737a6e36cfa43fe272d5b1b52bc358dc4cf6c5  https://github.com/Themaister/pyrowave
-  Granite         b6cffd5ce81f540f0855e6778428483e14763d9b  52771877be6f00bff741fef3e8c0835721b2d8f045a53d2e5219187ec3863da1  https://github.com/Themaister/Granite
+  pyrowave        a32b05e03d70826b19d4d11ff74fe166ed74371b  38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8  https://github.com/Themaister/pyrowave
+  Granite         53090429539bf3404250d18fe58db971f0907c04  51765130fa3a476e1a7c82d1656d9d5f58a53a2e7642483df9b09d0d7dd8d7a8  https://github.com/Themaister/Granite
   volk            47cddf7ed97b94118a08aacb548a411188e016cc  ed771f9132ea077af0abc74d29f415a81f181f83c3ac5e0f67b2f2149976fe2d  https://github.com/zeux/volk
-  pyrowave metal/ a32b05e03d70826b19d4d11ff74fe166ed74371b  38245f2e76c6656907d39cd50b13dcb3d73ea8cc174eb28b6b38d7106db3e2f8  (native Metal port only, see below)
   Vulkan-Headers  6802bb4733b63ed5efd3adb308a6c885ef180ea1  9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6  https://github.com/KhronosGroup/Vulkan-Headers
-(volk and Vulkan-Headers are the revisions Granite b6cffd5c pins as submodules.)
+(Granite is GRANITE_COMMIT of pyrowave's checkout_granite.sh; volk and Vulkan-Headers are the
+submodule revisions that Granite commit pins. The native Metal port, codec/src/metal, comes from
+the same pyrowave revision.)
 
-Bitstream: pyrowave "v1" (frozen upstream 2026-10-03; 186f0393 already emits v1). The host
-(Vibeshine) advertises a=x-ss-pyrowave.bitstream:186f0393. The pin may move ahead of the host
-within v1 only, gated by the v1 compatibility corpus (docs/pyrowave-unified.md in the
-workspace; backlog row pyrowave-codec-v1-bump).
+Bitstream: pyrowave "v1" (frozen upstream 2026-10-03; 186f0393 already emitted v1). The host
+(Vibeshine) pins 186f0393 and advertises a=x-ss-pyrowave.bitstream:186f0393; clients keep
+advertising/accepting that id (common-c PYROWAVE_BITSTREAM_ID) until the v1-family allowlist
+lands (workspace backlog cc-pyrowave-v1-allowlist). The pin may move ahead of the host within
+v1 only, and only when the v1 corpus gate passes (tests/corpus/run.sh, part of tests/run.sh):
+the host encoder's frozen payloads must decode bit-exactly on the Vulkan compute path and within
+tolerance on the fragment path and the native Metal decoder.
+
+History: 186f0393 (moonlight-pyrowave a454f5b, Metal from a32b05e) -> a32b05e (backlog
+pyrowave-codec-v1-bump). Upstream changes that reach clients: fragment-path iDWT edge fix
+(a0d2e71; the 186f0393 fragment path is ~30 LSB off at frame edges), dequant offsets for
+subgroups < 16 (a32b05e), Vulkan 1.1 lowering, P010 / ycbcr scaling factor, C API 1.0
+(encode_*_synchronous -> encode_*, CPU P10/P16 formats with NEW enum values: P16 = 5/6),
+encoder rate-control fixes (encoder output changes at the same budget, still v1).
 
 Patches (applied in name order with `git apply -p1` to the pruned tree):
-  0001-encoder-buffer-pool               encoder-side buffer reuse (client self-tests)
   0002-payload-data-444-sizing           encoder payload buffer sizing for busy 4:4:4 (upstreamable)
   0003-decoder-reject-short-block        reject payload_words < 2: zero-length duplicate block hang (upstreamable)
-  0004-cpu-16bit-decode                  CPU 16-bit decode formats (superseded upstream; enum values differ!)
-  0005-decoder-output-view-cache         output image-view cache
-  0006-radv-coalesced-dequant-stores     RADV dequant store coalescing (regenerated SPIR-V)
-  0007-device-frame-contexts             pyrowave_device_set_frame_contexts
-  0010-deterministic-record-padding      zero decoder-ignored bits (deterministic output, LZ4 path)
+  0005-decoder-output-view-cache         output image-view cache (forward-ported: range_scale per frame)
+  0006-radv-coalesced-dequant-stores     RADV dequant store coalescing (SPIR-V regenerated)
+  0007-device-frame-contexts             pyrowave_device_set_frame_contexts (Granite frame contexts;
+                                         upstream's new pyrowave_encoder_set_frame_context is a
+                                         different, CPU-API-level concept)
+  0010-deterministic-record-padding      zero decoder-ignored bits (deterministic output, LZ4 path;
+                                         SPIR-V regenerated)
   0011-macos-portability                 Darwin deadline sleeps, MoltenVK native subgroup width (Granite)
   0012-metal-decoder-reject-short-block  0003's parser fix for the Metal port (upstream still hangs; upstreamable)
   0020-c-api-d3d11-import-check-context-timing
                                          C API edits moonlight-qt had made directly in the vendored
                                          tree (D3D11 import check, decode context timing, NT handles only)
-  android/0101-delos-granite-query-pool-without-wait
-                                         Android-only for now (Adreno timestamp-query freeze, from
-                                         DELOS-STREAM/moonlight-android 7ce3e6b4). Written against
-                                         moonlight-android's tree: apply with -p7, i.e.
-                                         `codec/fetch.sh --out DIR --android`. Moves into the shared
-                                         set in P1b/P2 (pyrowave-adreno-patch-shared).
+  0101-delos-granite-query-pool-without-wait
+                                         Granite timestamp queries without WAIT_BIT (Adreno freeze, from
+                                         DELOS-STREAM/moonlight-android 7ce3e6b4). Was Android-only
+                                         (patches/android, -p7); common since a32b05e because it is a
+                                         no-op on conforming drivers (the frame's fences are waited
+                                         before the read, see the patch header).
+Dropped at the a32b05e bump:
+  0001-encoder-buffer-pool               superseded: upstream 9ae4ea5/0688380 pool the encoder's
+                                         meta/bitstream buffers per frame context
+  0004-cpu-16bit-decode                  superseded: upstream 9ae4ea5 adds YUV4xxP10/P16 CPU
+                                         formats (same names for P16, but values 5/6 instead of 3/4:
+                                         never mix a header and a library from different pins)
+codec/fetch.sh --android is still accepted (applies codec/patches/android/*.patch, -p1; none today).
 
-Patch headers 0006/0010 mention scripts/regenerate-pyrowave-*.py: those helpers now live in
-codec/scripts/ (paths default to codec/src/shaders).
+Patch headers 0006/0010 mention scripts/regenerate-pyrowave-*.py: those helpers live in
+codec/scripts/ (paths default to codec/src/shaders; need glslangValidator, spirv-opt, spirv-val).
+They replace only their own programs in shaders/slangmosh.hpp, so every other SPIR-V program
+stays byte-identical to upstream's.
 
-codec/src/metal comes from pyrowave a32b05e (upstream's native Metal port, API 1.0), newer than
-the rest. The bitstream was frozen as v1 on 2026-10-03 without changing the format; this
-revision's Metal decoder decodes 186f0393 streams identically to the Vulkan decoder (P0
-evidence: bit-identical to the 186f0393 Metal decoder, within 1 LSB at 8 bits of Vulkan
-compute). Its Xcode project is dropped. codec/metal/pyrowave_metal_symbols.h (ours) renames
-the Metal port's symbols (pyrowave_mtl_*, PyroWaveMetal::) so it links next to the Vulkan
-library; build/pyrowave-metal.pri force-includes it.
+codec/src/metal is upstream's native Metal port (API 1.0); its Xcode project is dropped.
+codec/metal/pyrowave_metal_symbols.h (ours) renames the Metal port's symbols (pyrowave_mtl_*,
+PyroWaveMetal::) so it links next to the Vulkan library; build/pyrowave-metal.pri force-includes it.
 
 Pruning (same as moonlight-qt's former pyrowave/vendor-pyrowave.ps1): pyrowave library, C API,
-SPIR-V, bitstream spec, C API tests and metal/ (from the Metal revision, minus its Xcode
-project); dev tools, eval data (except eval-results/pyrowave_regression_results.h, used by
-core/pyrowavebitrate.h) and samples are dropped. Granite: application compiler ecs event filesystem math path threading toolchains
-util vulkan video + third_party/{dirent,renderdoc,stb,volk} + khronos/vulkan-headers (C headers
-only). All files 0644 (moonlight-qt had metal/shaders/transpile.sh as 0755; content
-identical), no empty directories.
+SPIR-V, bitstream spec, C API tests and metal/ (minus its Xcode project); dev tools, eval data
+(except eval-results/pyrowave_regression_results.h, used by core/pyrowavebitrate.h; unchanged
+186f0393 -> a32b05e) and samples are dropped. Granite: application compiler ecs event filesystem
+math path threading toolchains util vulkan video + third_party/{dirent,renderdoc,stb,volk} +
+khronos/vulkan-headers (C headers only). All files 0644, no empty directories.

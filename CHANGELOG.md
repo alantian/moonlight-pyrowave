@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — P1b (backlog `pyrowave-codec-v1-bump`)
+
+- Codec: pyrowave 186f0393 -> **a32b05e** (upstream master, bitstream v1), Granite b6cffd5c ->
+  53090429 (volk / Vulkan-Headers unchanged). One revision for everything: the separate Metal
+  pin is gone. Clients still advertise / accept host id 186f0393 (no protocol change).
+- Patches forward-ported: 0002, 0003, 0007, 0011, 0012 unchanged; 0005 (range_scale set on the
+  selected view set), 0020 (merged with the new CPU decode API); 0006 / 0010 SPIR-V regenerated
+  with `codec/scripts`. Dropped as superseded upstream: 0001 (encoder buffers pooled per frame
+  context), 0004 (CPU P10/P16 formats; P16 enum values changed 3/4 -> 5/6). Delos 0101 moved
+  from `patches/android/` into the common set (no-op on conforming drivers).
+- C API 1.0: `pyrowave_encoder_encode_{cpu,gpu,gpu_scaled}_synchronous` -> `..._encode_*`.
+- New gate `tests/corpus/` (run by `tests/run.sh`, skipped without a Vulkan device): 48 frozen
+  frames from the host's 186f0393 encoder (640x360 / 426x258, 4:2:0 / 4:4:4, 8 / 10-in-16 bit,
+  two budgets) decoded whole / reordered records / with lost records: Vulkan compute bit-exact
+  to the 186f0393 decoder, fragment path and native Metal within tolerance, crafted zero-length
+  duplicate block rejected on Vulkan and Metal.
+
 ## Unreleased — P2 iOS (backlog `ios-pyrowave-shared`)
 
 - `build/xcode-run-script.sh` (was a placeholder): builds per Apple SDK, from the committed
