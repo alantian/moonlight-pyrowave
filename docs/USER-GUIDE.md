@@ -77,7 +77,7 @@ and laptops.
 | Client | Where | What to choose |
 |---|---|---|
 | PC | Settings → **Video codec** | **PyroWave (wired LAN, experimental)**. Listed once a paired host advertises PyroWave, and kept while selected. |
-| Android | Settings → Advanced Settings → **Change codec settings** | **PyroWave (Experimental, 200+ Mbps LAN)** |
+| Android | Settings → Advanced Settings → **Change codec settings** | **PyroWave (wired LAN, experimental)** |
 | iPhone / iPad | in-app Settings → **Preferred Codec** | **PyroWave** (segment before *Auto*) |
 | Apple TV | system Settings → Apps → Moonlight → **Preferred Codec** | **PyroWave** |
 
