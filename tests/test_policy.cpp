@@ -4,6 +4,7 @@
 #include "pyrowavebandwidth.h"
 #include "pyrowavebitrate.h"
 #include "pyrowavecalibrationpolicy.h"
+#include "pyrowaveholdlastframe.h"
 #include "pyrowavelinkpolicy.h"
 #include "pyrowavepacketlosswarning.h"
 #include "testing.h"
@@ -241,4 +242,37 @@ TEST(packet_loss_warning)
     // Inactive (not PyroWave) or a long gap resets.
     CHECK(!w2.observe(now + 1, false, 100, 100));
     CHECK(std::string(PyroWavePacketLossWarning::Message).find("packet loss") != std::string::npos);
+}
+
+TEST(hold_last_frame)
+{
+    // Off by default: damaged frames always decode
+    PyroWaveHoldLastFrame off;
+    CHECK(!PyroWaveHoldLastFrame::DefaultEnabled);
+    CHECK(!off.enabled());
+    off.frameDecoded(1000000, true);
+    CHECK(!off.shouldHold(1010000, true));
+
+    PyroWaveHoldLastFrame h(true);
+    // Nothing to hold before the first complete frame
+    CHECK(!h.shouldHold(1000000, true));
+    h.frameDecoded(1000000, false);
+    CHECK(!h.shouldHold(1010000, true));
+    h.frameDecoded(1016000, true);
+    // Complete frames are never held
+    CHECK(!h.shouldHold(1033000, false));
+    // Damaged frames are held for up to 100 ms after the last complete one ...
+    CHECK(h.shouldHold(1033000, true));
+    CHECK(h.shouldHold(1115999, true));
+    // ... then partial decoding resumes, and a partial frame does not restart the hold
+    CHECK(!h.shouldHold(1116000, true));
+    h.frameDecoded(1116000, false);
+    CHECK(!h.shouldHold(1133000, true));
+    CHECK_EQ(h.heldFrames(), 2u);
+    // The next complete frame starts a new hold window
+    h.frameDecoded(1150000, true);
+    CHECK(h.shouldHold(1166000, true));
+    h.reset();
+    CHECK(!h.shouldHold(1167000, true));
+    CHECK(std::string(PyroWaveHoldLastFrame::SettingKey) == "pyroWaveHoldLastFrame");
 }
