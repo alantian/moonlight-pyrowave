@@ -6,9 +6,9 @@ patch. This patch captures exactly those edits (relative to 0001-0011) so that
 codec/fetch.sh reproduces the tree moonlight-qt shipped, byte for byte:
 
 - pyrowave_device_confirm_d3d11_interop_support() + pyrowave_d3d11_interop.hpp:
-  Nonary/moonlight-qt 3cb037b1 (Chase Payne, "scope D3D11 imports").
+  Nonary/moonlight-qt cc702d21 (via alantian/moonlight-qt 3cb037b1; Chase Payne, "scope D3D11 imports").
 - pyrowave_decoder_decode_gpu_buffer_with_context_timing() (per-frame decode
-  diagnostics): Nonary/moonlight-qt bce83eeb (Chase Payne).
+  diagnostics): Nonary/moonlight-qt ccf21a1e (via alantian/moonlight-qt bce83eeb; Chase Payne).
 - Drop the D3D11_TEXTURE_KMT / OPAQUE_WIN32_KMT external memory handle types
   (NT handles only): moonlight-qt 47b8310d (nerdytyphanie).
 
