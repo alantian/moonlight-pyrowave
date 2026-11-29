@@ -1,6 +1,64 @@
 # moonlight-pyrowave
 
-Shared PyroWave client stack for the [alantian](https://github.com/alantian) Moonlight forks
-(moonlight-qt, moonlight-android, moonlight-ios), maintained from
-[alantian/moonlight-workspace](https://github.com/alantian/moonlight-workspace). Design:
-`docs/pyrowave-unified.md` in the workspace. Work in progress.
+Shared [PyroWave](https://github.com/Themaister/pyrowave) client stack for the
+[alantian](https://github.com/alantian) Moonlight forks: moonlight-qt (now), moonlight-android
+and moonlight-ios (planned). Each client consumes it as a git submodule, like
+moonlight-common-c. Maintained from `alantian/moonlight-workspace`; design and evidence in
+that repo's `docs/pyrowave-unified.md`.
+
+Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by `tests/run.sh`).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `codec/VENDOR.txt` | upstream pins (pyrowave, Granite, volk, Vulkan-Headers) with tarball sha256, patch table |
+| `codec/patches/*.patch` | our patch set, applied in name order (`android/` = Android-only for now) |
+| `codec/fetch.sh` | pinned, checksummed fetch + prune + patch; `--verify` / `--regenerate` / `--out DIR [--android]` |
+| `codec/src/` | **generated** patched codec tree, committed so builds work offline; never edit by hand |
+| `codec/src.sha256` | tree hash of `codec/src` (checked offline by `tests/run.sh`) |
+| `codec/volk_platform.c` | volk wrapper TU (platform surface defines for that one file) |
+| `codec/scripts/` | SPIR-V bank regenerators used to produce patches 0006 / 0010 |
+| `core/pyrowaveframing.*` | frame parser: record + length-prefixed framing, partial frames, host resolution cap |
+| `core/pyrowavecompression.*` | independent LZ4 detail groups (expander + encoder), gated on negotiation |
+| `core/pyrowavebitrate.h`, `pyrowavebandwidth.h` | bitrate model (author's regression) and wire budget model |
+| `core/pyrowavelinkpolicy.h`, `pyrowavecalibrationpolicy.h` | UDP probe grading/search, calibration targets |
+| `core/pyrowavepacketlosswarning.h` | severe packet-loss warning state machine |
+| `third_party/lz4/` | LZ4 v1.10.0 (BSD-2-Clause), unmodified |
+| `build/pyrowave.pri` | qmake: codec sources (static-lib subproject) |
+| `build/pyrowave-core.pri` | qmake: core include path + policy headers |
+| `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
+| `build/Android.mk`, `build/xcode-run-script.sh` | placeholders for P2 (Android / iOS adoption) |
+| `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors) |
+| `docs/compression.md` | LZ4 transport summary |
+
+## How clients consume it
+
+- **moonlight-qt** (submodule `moonlight-pyrowave/`): `pyrowave/pyrowave.pro` includes
+  `build/pyrowave.pri`; `app/app.pro` includes `build/pyrowave-core.pri` always and
+  `build/pyrowave-framing.pri` when PyroWave is enabled; the app includes `codec/src` for
+  `pyrowave.h`. The LZ4 license shown by `moonlight --lz4-license` comes from `third_party/lz4`.
+- **moonlight-android / moonlight-ios**: P2 (see `build/Android.mk`, `build/xcode-run-script.sh`).
+
+Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
+
+## Update policy
+
+- `codec/src` changes only through `codec/patches` + `codec/fetch.sh --regenerate`.
+- The codec pin moves only **within bitstream v1** (frozen upstream 2026-10-03), and only when
+  the v1 compatibility corpus (host-encoder payloads + reference decodes) decodes bit-exactly on
+  Vulkan compute and within 1 LSB at 8 bits on fragment / Metal. The host (Vibeshine) does not
+  have to move with us. A header/library pair must always come from one revision (patch 0004's
+  format enums differ from upstream's later P10/P16 values).
+- Behaviour-changing features stay negotiated and default off (e.g. LZ4 groups are only accepted
+  when the client negotiated them; stock hosts never see a difference).
+- Every change runs `tests/run.sh` (the workspace gate `tools/check-pyrowave.sh`), and each client
+  build that pins the new commit.
+
+## Licensing
+
+The repository as a whole is distributed under the **GNU GPL v3** (`LICENSE`), like Moonlight:
+the client core comes from Moonlight forks (GPLv3). Third-party components keep their own
+licenses and notices: the PyroWave codec under `codec/src` is MIT (`codec/src/LICENSE`), Granite
+and volk are MIT, Vulkan-Headers Apache-2.0/MIT, LZ4 BSD-2-Clause (`third_party/lz4/LICENSE`).
+See `CREDITS.md` for the origin of each part.

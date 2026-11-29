@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased — P1 (backlog `pyrowave-shared-repo`)
+
+- Repository created. No behaviour change for any client.
+- Codec: pyrowave 186f0393, Granite b6cffd5c; patch set 0001–0011 copied byte for byte from
+  moonlight-qt, plus 0020 capturing the C API edits moonlight-qt had made directly in its
+  vendored tree, plus Android's Delos Granite patch kept separately (`patches/android/`).
+  `codec/fetch.sh` rebuilds `codec/src` from checksummed tarballs; the result is byte-identical
+  to moonlight-qt's former `pyrowave/pyrowave` (and, with `--android`, to moonlight-android's
+  vendored tree minus `eval-results/`).
+- Core moved from moonlight-qt vibe 06ad674d: framing (with the host resolution cap and the
+  gated LZ4 group path), LZ4 v1.10.0, bitrate / bandwidth / link / calibration policy, packet
+  loss warning.
+- qmake glue (`build/*.pri`); Android / Xcode placeholders.
+- Tests (`tests/run.sh`): framing and LZ4 vectors (well-formed, out-of-order, padding,
+  length-prefixed, partial frames with and without record-start flags, host resolution cap,
+  malformed / zero-length blocks, 20k-input fuzz under ASan/UBSan, LZ4 gate + corruption),
+  policy vectors (golden recommended bitrates, bandwidth model, link grading/search,
+  calibration, loss warning), core header self-containment, platform independence, codec tree hash.
