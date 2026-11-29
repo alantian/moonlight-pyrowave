@@ -1,0 +1,244 @@
+// Policy vectors: bitrate model, wire bandwidth model, link (UDP probe) policy, calibration
+// policy, packet-loss warning. Golden numbers pin today's behaviour (codec 186f0393 regression
+// table); a change must be deliberate and shows up here.
+#include "pyrowavebandwidth.h"
+#include "pyrowavebitrate.h"
+#include "pyrowavecalibrationpolicy.h"
+#include "pyrowavelinkpolicy.h"
+#include "pyrowavepacketlosswarning.h"
+#include "testing.h"
+
+namespace bw = pyrowave::bandwidth;
+
+TEST(bitrate_recommended_golden)
+{
+    // Width, height, fps, 4:4:4, HDR -> recommended kbps (35 dB, rounded up to 5 Mbps).
+    struct V { int w, h, fps; bool c444, hdr; int kbps; };
+    const V vectors[] = {
+        {1280, 720, 60, false, false, 140000},
+        {1920, 1080, 60, false, false, 225000},
+        {1920, 1080, 120, false, false, 445000},
+        {1920, 1080, 60, true, false, 270000},
+        {1920, 1080, 60, false, true, 265000},
+        {2560, 1440, 144, false, false, 695000},
+        {3840, 2160, 60, false, false, 295000},
+        {3840, 2160, 60, true, true, 380000},
+        {640, 360, 60, false, false, 140000},
+        {7680, 4320, 30, false, false, 150000},
+    };
+    for (const auto& v : vectors) {
+        const int kbps = pyroWaveRecommendedKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        if (kbps != v.kbps) {
+            std::fprintf(stderr, "  golden %dx%d@%d 444=%d hdr=%d: %d\n", v.w, v.h, v.fps, v.c444, v.hdr, kbps);
+        }
+        CHECK_EQ(kbps, v.kbps);
+        CHECK_EQ(kbps % 5000, 0);
+    }
+}
+
+TEST(bitrate_model_properties)
+{
+    const int base = pyroWaveRecommendedKbps(1920, 1080, 60, false, false);
+    CHECK(base > 0);
+    CHECK(pyroWaveRecommendedKbps(1920, 1080, 120, false, false) > base);
+    CHECK(pyroWaveRecommendedKbps(1920, 1080, 60, true, false) > base);
+    CHECK(pyroWaveRecommendedKbps(3840, 2160, 60, false, false) > base);
+    CHECK(pyroWaveKbpsForQuality(1920, 1080, 60, false, true, 35) ==
+          pyroWaveKbpsForQuality(1920, 1080, 60, false, false, 35) * 1.2);
+    // Out-of-range resolutions clamp to the regression's 720p..4K ends.
+    CHECK(pyroWaveRegressionMbits(640, 360, 60, false, 35) == pyroWaveRegressionMbits(1280, 720, 60, false, 35));
+    CHECK(pyroWaveRegressionMbits(7680, 4320, 60, false, 35) == pyroWaveRegressionMbits(3840, 2160, 60, false, 35));
+    // Quality <-> bitrate are inverse inside the regression's range, monotonic outside.
+    for (double db = PYROWAVE_REGRESSION_MIN_PSNR_HVS_M_H; db <= PYROWAVE_REGRESSION_MAX_PSNR_HVS_M_H; db += 0.25) {
+        const double kbps = pyroWaveKbpsForQuality(2560, 1440, 120, false, false, db);
+        CHECK_NEAR(pyroWaveQualityDb(2560, 1440, 120, false, false, kbps), db, 1e-6);
+    }
+    const double floorKbps = pyroWaveKbpsForQuality(1920, 1080, 60, false, false, PYROWAVE_REGRESSION_MIN_PSNR_HVS_M_H);
+    CHECK(pyroWaveQualityDb(1920, 1080, 60, false, false, floorKbps / 2) < PYROWAVE_REGRESSION_MIN_PSNR_HVS_M_H);
+    CHECK(pyroWaveQualityDb(1920, 1080, 60, false, false, 0) >= 0);
+    CHECK(pyroWaveQualityDb(1920, 1080, 60, false, false, 1e9) == PYROWAVE_REGRESSION_MAX_PSNR_HVS_M_H);
+}
+
+TEST(bandwidth_model)
+{
+    const bw::transport_t t;  // 1392-byte packets, 20% critical FEC, 2 parity minimum
+    CHECK_EQ(bw::max_critical_parity(t), size_t(43));
+    bw::transport_t noFec = t;
+    noFec.critical_fec_percentage = 0;
+    CHECK_EQ(bw::max_critical_parity(noFec), size_t(0));
+    // image -> wire -> image never loses image bytes; wire carries the overheads.
+    for (size_t image : {size_t(1000), size_t(100000), size_t(1041664), size_t(4000000)}) {
+        const size_t wire = bw::wire_bytes(image, t);
+        CHECK(wire > image);
+        CHECK(bw::image_bytes(wire, t) >= image);
+        CHECK_EQ(bw::image_bytes(wire, t) % 4, size_t(0));
+    }
+    CHECK_EQ(bw::wire_bytes(0, t), size_t(0));
+    CHECK_EQ(bw::image_bytes(1000, t), size_t(0));
+    // total <-> image kbps include audio/control and stay consistent.
+    const double total = bw::total_kbps(500000, 60, t);
+    CHECK(total > 500000 + bw::audio_control_kbps);
+    CHECK(bw::image_kbps(total, 60, t) >= 500000 - 1);
+    CHECK(bw::image_kbps(bw::audio_control_kbps, 60, t) == 0);
+    CHECK(bw::total_kbps(0, 60, t) == 0);
+    CHECK(bw::total_kbps(1000, 0, t) == 0);
+    // Pacing: the slower known endpoint; 1 ms whole-packet quantization never exceeds the link.
+    CHECK_EQ(bw::pacing_link_bps(1000, 2500), uint64_t(1000));
+    CHECK_EQ(bw::pacing_link_bps(0, 2500), uint64_t(2500));
+    const double paced = bw::paced_link_mbps(1000.0, t);
+    CHECK_NEAR(paced, 988.848, 1e-9);  // 81 packets of 1526 wire bytes per ms
+    CHECK(bw::wire_ms(1e6, 0, 1000) == INFINITY);
+}
+
+namespace {
+PyroWaveLink::Result goodResult(int kbps)
+{
+    PyroWaveLink::Result r;
+    r.requestedKbps = kbps;
+    r.expected = r.sent = r.received = 10000;
+    r.senderMs = PyroWaveLink::durationMs;
+    r.lossPercent = 0;
+    r.worstWindowLossPercent = 0;
+    r.delayP99Ms = 1;
+    r.delayGrowthMs = 0;
+    return r;
+}
+} // namespace
+
+TEST(link_policy_grades)
+{
+    auto r = goodResult(100000);
+    CHECK(r.stable());
+    CHECK(std::string(r.failureReason()) == "stable");
+    r.lossPercent = PyroWaveLink::lossLimitPercent;
+    CHECK(!r.capacityQualified());
+    r = goodResult(100000);
+    r.worstWindowLossPercent = 5.0;
+    CHECK(!r.capacityQualified());
+    r = goodResult(100000);
+    r.delayP99Ms = 4.5;  // jitter: capacity is fine, smoothness is not
+    CHECK(r.capacityQualified());
+    CHECK(!r.stable());
+    r = goodResult(100000);
+    r.sent = 9700;  // host sent < 98%
+    CHECK(!r.hostSentEnough());
+    CHECK(!r.capacityQualified());
+    r = goodResult(100000);
+    r.senderMs = PyroWaveLink::durationMs * 1.05;
+    CHECK(!r.capacityQualified());
+    CHECK(std::string(PyroWaveLink::Result{}.failureReason()) == "no probe completed");
+}
+
+TEST(link_policy_summarize)
+{
+    PyroWaveLink::Result r;
+    r.expected = 2000;
+    std::vector<int64_t> arrivals(2000);
+    // One packet per ms (2000 packets over 2000 ms), constant 300 us transit.
+    for (uint32_t i = 0; i < 2000; i++) arrivals[i] = int64_t(i) * 1000 + 300;
+    PyroWaveLink::summarize(r, arrivals);
+    CHECK_EQ(r.received, 2000u);
+    CHECK_NEAR(r.lossPercent, 0, 1e-9);
+    CHECK_NEAR(r.delayP99Ms, 0, 1e-9);
+    CHECK_NEAR(r.delayGrowthMs, 0, 1e-9);
+
+    // Lose every 25th packet (4%) and the whole 10th window (100 packets).
+    for (uint32_t i = 0; i < 2000; i += 25) arrivals[i] = -1;
+    for (uint32_t i = 900; i < 1000; i++) arrivals[i] = -1;
+    PyroWaveLink::summarize(r, arrivals, 60);
+    CHECK(r.lossPercent > 4.0 && r.lossPercent < 10.0);
+    CHECK_NEAR(r.worstWindowLossPercent, 100.0, 1e-9);
+    CHECK_EQ(r.frames, 120u);
+    CHECK(r.damagedFrames > 0);
+    CHECK(r.worstFrameLossPercent > 0);
+}
+
+TEST(link_policy_search_converges)
+{
+    // Fake link: qualifies up to 730 Mbps.
+    const int limit = 730000;
+    int probes = 0;
+    auto probe = [&](int kbps) {
+        probes++;
+        auto r = goodResult(kbps);
+        if (kbps > limit) r.lossPercent = 10;
+        return r;
+    };
+    const auto best = PyroWaveLink::search(200000, 2000000, probe, [] { return false; });
+    CHECK(best.stable());
+    CHECK(best.requestedKbps <= limit);
+    CHECK(best.requestedKbps >= limit * 0.9);
+    CHECK_EQ(best.requestedKbps % PyroWaveLink::minimumKbps, 0);
+    CHECK(probes < 60);
+    // Cancelled searches return an empty result.
+    const auto none = PyroWaveLink::search(200000, 2000000, probe, [] { return true; });
+    CHECK_EQ(none.expected, 0u);
+    // Below the minimum cap there is nothing to probe.
+    CHECK_EQ(PyroWaveLink::search(1000, 1000, probe, [] { return false; }).expected, 0u);
+}
+
+TEST(calibration_policy)
+{
+    using namespace PyroWaveCalibration;
+    CHECK_EQ(roundDown(12499), 10000);
+    CHECK_EQ(roundUp(10001), 15000);
+    CHECK_EQ(imageTarget(Minimum, 100000, 500000), 50000);
+    CHECK_EQ(imageTarget(Recommended, 100000, 80000), 80000);
+    CHECK_EQ(imageTarget(Maximum, 100000, 500000), 500000);
+    CHECK_EQ(wireTarget(Maximum, 900000, 2500000, 200000), 900000);
+    // Moderate: 60% of the link, at least the recommended wire rate, at most the budget.
+    CHECK_EQ(wireTarget(Moderate, 2000000, 2500000, 200000), 1500000);
+    CHECK_EQ(wireTarget(Moderate, 1135000, 2500000, 200000), 1135000);
+    CHECK_EQ(wireTarget(Moderate, 1000000, 0, 200000), 600000);
+    CHECK_EQ(wireTarget(Moderate, 1000000, 0, 700000), 700000);
+    CHECK(imageQuality(Recommended, 100000, 100000) == MeetsTarget);
+    CHECK(imageQuality(Recommended, 60000, 100000) == ReducedQuality);
+    CHECK(imageQuality(Recommended, 40000, 100000) == BelowMinimum);
+    CHECK(imageQuality(Minimum, 50000, 100000) == MeetsTarget);
+    const bw::transport_t t;
+    const int capacity = imageCapacity(1000000, 60, t);
+    CHECK(capacity > 0 && capacity % stepKbps == 0);
+    CHECK(roundUp(bw::total_kbps(capacity, 60, t)) <= 1000000);
+    CHECK(qualityProbeCeiling(capacity, 60, t) >= bw::total_kbps(capacity, 60, t) / 0.95);
+}
+
+TEST(calibration_device_search)
+{
+    struct Cost { bool ok = true; bool overloaded = false; double meanMs = 0; int kbps = 0; };
+    // Device keeps up below 400 Mbps; decode time grows with bitrate.
+    auto measure = [](int kbps) { Cost c; c.kbps = kbps; c.meanMs = kbps / 50000.0; return c; };
+    auto keepsUp = [](const Cost& c) { return c.kbps <= 400000; };
+    const auto r = PyroWaveCalibration::searchDevice(1000000, 300000, 100000, measure, measure, keepsUp,
+                                                     [] { return false; });
+    CHECK(r.deviceLimited);
+    CHECK(r.imageKbps <= 400000 && r.imageKbps >= 380000);
+    const auto fits = PyroWaveCalibration::searchDevice(200000, 300000, 100000, measure, measure, keepsUp,
+                                                        [] { return false; });
+    CHECK(!fits.deviceLimited);
+    CHECK_EQ(fits.imageKbps, 200000);
+}
+
+TEST(packet_loss_warning)
+{
+    PyroWavePacketLossWarning w;
+    uint64_t now = 1000000;
+    CHECK(!w.observe(now, true, 100, 0));
+    // 3 s at 40% unrecovered loss -> visible
+    bool visible = false;
+    for (int i = 0; i < 40; i++) { now += 100000; visible = w.observe(now, true, 100, 40); }
+    CHECK(visible);
+    // 3 s at 1% -> hidden again
+    for (int i = 0; i < 70; i++) { now += 100000; visible = w.observe(now, true, 100, 1); }
+    CHECK(!visible);
+    // 20% for two consecutive windows -> visible; one window alone is not enough.
+    PyroWavePacketLossWarning w2;
+    now = 1000000;
+    w2.observe(now, true, 100, 0);
+    for (int i = 0; i < 31; i++) { now += 100000; visible = w2.observe(now, true, 100, 20); }
+    CHECK(!visible);
+    for (int i = 0; i < 31; i++) { now += 100000; visible = w2.observe(now, true, 100, 20); }
+    CHECK(visible);
+    // Inactive (not PyroWave) or a long gap resets.
+    CHECK(!w2.observe(now + 1, false, 100, 100));
+    CHECK(std::string(PyroWavePacketLossWarning::Message).find("packet loss") != std::string::npos);
+}
