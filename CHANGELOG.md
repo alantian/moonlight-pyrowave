@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — P2 Android (backlog `and-pyrowave-shared`)
+
+- `build/Android.mk`: ndk-build modules `pyrowave-shared` (same sources, defines and ABIs as
+  moonlight-android's former `jni/pyrowave/Android.mk`) and `pyrowave-core` (static: framing,
+  LZ4 expander, LZ4; exports `core/`).
+- `codec/src-android`: the Android-only Delos patch (`patches/android/0101`) as a generated,
+  verified overlay (`fetch.sh --verify` / `--regenerate`) instead of a build-time patch step.
+  `codec/src` is unchanged.
+
 ## Unreleased — P1 (backlog `pyrowave-shared-repo`)
 
 - Repository created. No behaviour change for any client.

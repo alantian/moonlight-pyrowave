@@ -36,9 +36,12 @@ Patches (applied in name order with `git apply -p1` to the pruned tree):
   android/0101-delos-granite-query-pool-without-wait
                                          Android-only for now (Adreno timestamp-query freeze, from
                                          DELOS-STREAM/moonlight-android 7ce3e6b4). Written against
-                                         moonlight-android's tree: apply with -p7, i.e.
-                                         `codec/fetch.sh --out DIR --android`. Moves into the shared
-                                         set in P1b/P2 (pyrowave-adreno-patch-shared).
+                                         moonlight-android's tree: apply with -p7. fetch.sh commits the
+                                         files it changes as codec/src-android (Granite/vulkan/
+                                         query_pool.cpp), which build/Android.mk compiles instead of
+                                         codec/src's; `codec/fetch.sh --out DIR --android` writes the
+                                         whole Android tree. Can move into the shared set
+                                         (pyrowave-adreno-patch-shared); the overlay then disappears.
 
 Patch headers 0006/0010 mention scripts/regenerate-pyrowave-*.py: those helpers now live in
 codec/scripts/ (paths default to codec/src/shaders).

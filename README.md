@@ -1,7 +1,7 @@
 # moonlight-pyrowave
 
 Shared [PyroWave](https://github.com/Themaister/pyrowave) client stack for the
-[alantian](https://github.com/alantian) Moonlight forks: moonlight-qt (now), moonlight-android
+[alantian](https://github.com/alantian) Moonlight forks: moonlight-qt, moonlight-android
 and moonlight-ios (planned). Each client consumes it as a git submodule, like
 moonlight-common-c. Maintained from `alantian/moonlight-workspace`; design and evidence in
 that repo's `docs/pyrowave-unified.md`.
@@ -17,6 +17,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `codec/fetch.sh` | pinned, checksummed fetch + prune + patch; `--verify` / `--regenerate` / `--out DIR [--android]` |
 | `codec/src/` | **generated** patched codec tree, committed so builds work offline; never edit by hand |
 | `codec/src.sha256` | tree hash of `codec/src` (checked offline by `tests/run.sh`) |
+| `codec/src-android/` | **generated** overlay: files the Android-only patches change, compiled by `build/Android.mk` instead of `codec/src`'s |
 | `codec/metal/pyrowave_metal_symbols.h` | renames the native Metal port's symbols (`pyrowave_mtl_*`) so it links next to the Vulkan library |
 | `codec/volk_platform.c` | volk wrapper TU (platform surface defines for that one file) |
 | `codec/scripts/` | SPIR-V bank regenerators used to produce patches 0006 / 0010 |
@@ -30,7 +31,8 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/pyrowave-metal.pri` | qmake: native Metal decoder (`codec/src/metal`, ARC, symbol renaming) |
 | `build/pyrowave-core.pri` | qmake: core include path + policy headers |
 | `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
-| `build/Android.mk`, `build/xcode-run-script.sh` | placeholders for P2 (Android / iOS adoption) |
+| `build/Android.mk` | ndk-build: `pyrowave-shared` (codec .so, 64-bit ABIs) and `pyrowave-core` (framing + LZ4, static) |
+| `build/xcode-run-script.sh` | placeholder for P2 (iOS adoption) |
 | `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors) |
 | `docs/compression.md` | LZ4 transport summary |
 
@@ -41,13 +43,17 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
   `build/pyrowave-metal.pri`; `app/app.pro` includes `build/pyrowave-core.pri` always and
   `build/pyrowave-framing.pri` when PyroWave is enabled; the app includes `codec/src` for
   `pyrowave.h` / `metal/pyrowave_metal.h` and `codec/metal` for the symbols header. The LZ4 license shown by `moonlight --lz4-license` comes from `third_party/lz4`.
-- **moonlight-android / moonlight-ios**: P2 (see `build/Android.mk`, `build/xcode-run-script.sh`).
+- **moonlight-android** (submodule `app/src/main/jni/moonlight-pyrowave`): `app/src/main/jni/Android.mk`
+  includes `build/Android.mk`; the Vulkan renderer dlopen()s `libpyrowave-shared.so`, includes
+  `pyrowave.h` via `PYROWAVE_CODEC_INCLUDES` and links `pyrowave-core` (framing parser; its exported
+  `core/` include path also carries the policy headers).
+- **moonlight-ios**: P2 (see `build/xcode-run-script.sh`).
 
 Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 
 ## Update policy
 
-- `codec/src` changes only through `codec/patches` + `codec/fetch.sh --regenerate`.
+- `codec/src` (and `codec/src-android`) change only through `codec/patches` + `codec/fetch.sh --regenerate`.
 - The codec pin moves only **within bitstream v1** (frozen upstream 2026-10-03), and only when
   the v1 compatibility corpus (host-encoder payloads + reference decodes) decodes bit-exactly on
   Vulkan compute and within 1 LSB at 8 bits on fragment / Metal. The host (Vibeshine) does not
