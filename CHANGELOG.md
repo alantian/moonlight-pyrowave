@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — P2 Android (backlog `and-pyrowave-shared`)
+
+- `build/Android.mk`: ndk-build modules `pyrowave-shared` (same sources, defines and ABIs as
+  moonlight-android's former `jni/pyrowave/Android.mk`) and `pyrowave-core` (static: framing,
+  LZ4 expander, LZ4; exports `core/`).
+- `pyrowave-core` and the qmake / Xcode LZ4 compiles define `LZ4LIB_VISIBILITY=` so LZ4's API
+  follows `-fvisibility=hidden` (unused compressors are no longer exported or kept).
+
 ## Unreleased — P1b (backlog `pyrowave-codec-v1-bump`)
 
 - Codec: pyrowave 186f0393 -> **a32b05e** (upstream master, bitstream v1), Granite b6cffd5c ->

@@ -1,8 +1,8 @@
 # moonlight-pyrowave
 
 Shared [PyroWave](https://github.com/Themaister/pyrowave) client stack for the
-[alantian](https://github.com/alantian) Moonlight forks: moonlight-qt (now), moonlight-android
-and moonlight-ios (planned). Each client consumes it as a git submodule, like
+[alantian](https://github.com/alantian) Moonlight forks: moonlight-qt, moonlight-android
+and moonlight-ios. Each client consumes it as a git submodule, like
 moonlight-common-c. Maintained from `alantian/moonlight-workspace`; design and evidence in
 that repo's `docs/pyrowave-unified.md`.
 
@@ -30,8 +30,8 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/pyrowave-metal.pri` | qmake: native Metal decoder (`codec/src/metal`, ARC, symbol renaming) |
 | `build/pyrowave-core.pri` | qmake: core include path + policy headers |
 | `build/pyrowave-framing.pri` | qmake: framing + LZ4 sources |
+| `build/Android.mk` | ndk-build: `pyrowave-shared` (codec .so, 64-bit ABIs) and `pyrowave-core` (framing + LZ4, static) |
 | `build/xcode-run-script.sh` | Xcode: builds `libpyrowave.a` (Vulkan codec + core framing/LZ4) and optionally a symbol-isolated `libpyrowave-metal.a` per Apple SDK, offline from `codec/src` |
-| `build/Android.mk` | placeholder for P2 (Android adoption) |
 | `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors), then the v1 corpus |
 | `tests/corpus/` | v1 codec compatibility corpus: host-encoder (186f0393) payloads, expected decode hashes, Vulkan/Metal decode harness (`run.sh`; skipped without a Vulkan device), generator in `tools/` |
 | `docs/compression.md` | LZ4 transport summary |
@@ -49,7 +49,10 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
   `pwmtl_*` bridge, `--metal-exports pwmtl_`); it keeps the MoltenVK pin itself. The app's header
   search paths are `codec/src` (`pyrowave.h`), the Vulkan headers under `codec/src/Granite`,
   `core/` and the prepared Metal tree `Build/PyroWave/metal`.
-- **moonlight-android**: P2 (see `build/Android.mk`).
+- **moonlight-android** (submodule `app/src/main/jni/moonlight-pyrowave`): `app/src/main/jni/Android.mk`
+  includes `build/Android.mk`; the Vulkan renderer dlopen()s `libpyrowave-shared.so`, includes
+  `pyrowave.h` via `PYROWAVE_CODEC_INCLUDES` and links `pyrowave-core` (framing parser; its exported
+  `core/` include path also carries the policy headers).
 
 Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 
