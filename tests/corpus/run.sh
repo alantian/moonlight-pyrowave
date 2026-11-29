@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# v1 compatibility corpus gate: the pinned codec (codec/src) must decode what the host's
+# pyrowave 186f0393 encoder sends exactly like the 186f0393 decoder does. Every codec pin bump
+# must pass this (codec/VENDOR.txt). bash 3.2 / BSD safe; needs cmake, a C++17 compiler and a
+# Vulkan runtime with a PyroWave-capable device (macOS: Homebrew molten-vk + vulkan-loader).
+#
+# Checks, for every corpus stream (tests/corpus/expected.txt) and feeding mode (whole, records,
+# partial; see feed.hpp):
+#   1. Vulkan compute path: decoded planes are BIT-EXACT to the 186f0393 reference (sha256)
+#   2. Vulkan fragment path: within tolerance of 1
+#   3. macOS only, native Metal decoder (codec/src/metal as moonlight-qt builds it): within tolerance
+#   4. the crafted duplicate zero-length block (malformed-dup-zero-length-block.pw) is rejected by
+#      push_packet on Vulkan (patch 0003) and Metal (patch 0012) instead of hanging
+# Tolerances (fragment and Metal are different float paths; reference = compute output of this run),
+# per plane, max |diff| at 8 / 16 bits and PSNR:
+#   Metal     1 / 514 / >= 60 dB   (measured on the corpus: 1 / 128 / 67.6 dB)
+#   fragment  4 / 1028 / >= 55 dB  (measured: 3 / 904 / 58.3 dB; the 186f0393 fragment path, before
+#                                   upstream a0d2e71, is ~30 LSB / 53 dB here and would fail)
+# A broken decode is ~20 dB. Upstream's fragment path cannot decode streams smaller than ~256 px
+# in either dimension (both 186f0393 and a32b05e), so the corpus uses 640x360 and 426x258
+# (odd chroma sizes, not multiples of 32).
+#
+# Env:
+#   OUT=<dir>       build + scratch directory (default <repo>/out/corpus)
+#   PW_CORPUS=1     a missing toolchain / Vulkan device is a failure instead of a skip
+#   PW_CORPUS_METAL=0  skip the Metal decoder on macOS
+# Exit: 0 pass, 1 failure, 77 skipped (no cmake / compiler / Vulkan device).
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+src="$repo/codec/src"
+OUT="${OUT:-$repo/out/corpus}"
+CXX="${CXX:-c++}"
+mkdir -p "$OUT"
+
+skip() {
+    echo "SKIPPED v1 corpus: $*"
+    if [ "${PW_CORPUS:-}" = 1 ]; then echo "(PW_CORPUS=1: treating as a failure)"; exit 1; fi
+    exit 77
+}
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d ' ' -f 1
+    else shasum -a 256 "$1" | cut -d ' ' -f 1; fi
+}
+ncpu() { getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4; }
+
+command -v cmake >/dev/null 2>&1 || skip "cmake not found"
+command -v "$CXX" >/dev/null 2>&1 || skip "C++ compiler '$CXX' not found"
+
+os="$(uname -s)"
+if [ "$os" = Darwin ] && [ -z "${VK_ICD_FILENAMES:-}${VK_DRIVER_FILES:-}" ]; then
+    # Homebrew MoltenVK: point the loader at its ICD and let volk's dlopen find libvulkan.
+    for prefix in /opt/homebrew /usr/local; do
+        if [ -f "$prefix/etc/vulkan/icd.d/MoltenVK_icd.json" ]; then
+            export VK_ICD_FILENAMES="$prefix/etc/vulkan/icd.d/MoltenVK_icd.json"
+            export DYLD_FALLBACK_LIBRARY_PATH="$prefix/lib:${DYLD_FALLBACK_LIBRARY_PATH:-/usr/local/lib:/usr/lib}"
+            break
+        fi
+    done
+fi
+
+echo "== build codec (Vulkan) from codec/src"
+if ! cmake -S "$src" -B "$OUT/codec" -DCMAKE_BUILD_TYPE=Release >"$OUT/codec-configure.log" 2>&1; then
+    tail -20 "$OUT/codec-configure.log"; echo "codec configure FAILED"; exit 1
+fi
+if ! cmake --build "$OUT/codec" --target pyrowave-shared -j "$(ncpu)" >"$OUT/codec-build.log" 2>&1; then
+    tail -30 "$OUT/codec-build.log"; echo "codec build FAILED"; exit 1
+fi
+vkinc="$src/Granite/third_party/khronos/vulkan-headers/include"
+"$CXX" -std=c++17 -O2 -Wall -I"$src" -I"$vkinc" -I"$here" "$here/corpus_decode_vk.cpp" \
+    -L"$OUT/codec" -lpyrowave-shared -Wl,-rpath,"$OUT/codec" -o "$OUT/corpus_decode_vk" || { echo "harness build FAILED"; exit 1; }
+"$CXX" -std=c++17 -O2 -Wall -I"$here" "$here/corpus_cmp.cpp" -o "$OUT/corpus_cmp" || { echo "harness build FAILED"; exit 1; }
+
+"$OUT/corpus_decode_vk" --probe >"$OUT/probe.log" 2>&1
+case $? in
+    0) ;;
+    77) skip "no Vulkan device usable by PyroWave (set VK_ICD_FILENAMES / install a Vulkan driver)" ;;
+    *) tail -5 "$OUT/probe.log"; echo "Vulkan probe FAILED"; exit 1 ;;
+esac
+
+pass=0 fail=0
+ok() { pass=$((pass + 1)); }
+bad() { fail=$((fail + 1)); echo "FAIL $*"; }
+
+# geometry <tag>: sets W H C D
+geometry() {
+    local res="${1%%_*}" rest="${1#*_}"
+    W="${res%x*}" H="${res#*x}" C="${rest%%_*}"; rest="${rest#*_}"; D="${rest%%_*}"
+}
+# tolerance <fragment|metal>: "<max diff> <min psnr>" for depth $D
+tolerance() {
+    case "$1:$D" in
+        fragment:16) echo "1028 55" ;; fragment:*) echo "4 55" ;;
+        metal:16) echo "514 60" ;; *) echo "1 60" ;;
+    esac
+}
+
+dec="$OUT/dec"
+mkdir -p "$dec"
+corpus="$here/v1-186f0393"
+tags="$(grep -v '^#' "$here/expected.txt" | cut -d ' ' -f 1 | uniq)"
+[ -n "$tags" ] || { echo "empty corpus"; exit 1; }
+
+metal=0
+if [ "$os" = Darwin ] && [ "${PW_CORPUS_METAL:-1}" != 0 ]; then
+    echo "== build native Metal decoder from codec/src/metal"
+    m="$src/metal"
+    if "$CXX" -std=c++17 -O2 -fobjc-arc -fvisibility=hidden -I"$m" -I"$repo/codec/metal" -I"$here" \
+            -include "$repo/codec/metal/pyrowave_metal_symbols.h" \
+            "$m/pyrowave_bitstream.cpp" "$m/pyrowave_common.mm" "$m/pyrowave_decoder.mm" \
+            "$here/corpus_decode_metal.mm" -framework Metal -framework IOSurface -framework Foundation \
+            -o "$OUT/corpus_decode_metal" >"$OUT/metal-build.log" 2>&1; then
+        "$OUT/corpus_decode_metal" --probe >/dev/null 2>&1
+        case $? in
+            0) metal=1 ;;
+            77) echo "(no Metal device supported by PyroWave: Metal checks skipped)" ;;
+            *) bad "Metal probe" ;;
+        esac
+    else
+        tail -20 "$OUT/metal-build.log"; bad "Metal decoder build"
+    fi
+fi
+
+echo "== decode corpus ($(echo "$tags" | wc -l | tr -d ' ') streams x whole/records/partial)"
+for tag in $tags; do
+    geometry "$tag"
+    frames="$corpus/$tag.f00 $corpus/$tag.f01 $corpus/$tag.f02"
+    for mode in whole records partial; do
+        want="$(grep "^$tag $mode " "$here/expected.txt" | cut -d ' ' -f 3)"
+        ref="$dec/${tag}_${mode}_compute.yuv"
+        # shellcheck disable=SC2086
+        if ! "$OUT/corpus_decode_vk" $W $H $C $D $mode compute "$ref" $frames >"$ref.log" 2>&1; then
+            bad "$tag $mode vulkan-compute: $(tail -1 "$ref.log")"; continue
+        fi
+        got="$(sha256 "$ref")"
+        if [ "$got" = "$want" ]; then ok; else bad "$tag $mode vulkan-compute: not bit-exact to 186f0393 ($got)"; fi
+
+        f="$dec/${tag}_${mode}_fragment.yuv"
+        # shellcheck disable=SC2086
+        if ! "$OUT/corpus_decode_vk" $W $H $C $D $mode fragment "$f" $frames >"$f.log" 2>&1; then
+            bad "$tag $mode vulkan-fragment: $(tail -1 "$f.log")"
+        elif "$OUT/corpus_cmp" $W $H $C $D "$ref" "$f" $(tolerance fragment) >"$f.cmp" 2>&1; then ok
+        else bad "$tag $mode vulkan-fragment: $(grep -h TOLERANCE "$f.cmp" | head -1)"; fi
+
+        if [ "$metal" = 1 ]; then
+            f="$dec/${tag}_${mode}_metal.yuv"
+            # shellcheck disable=SC2086
+            if ! "$OUT/corpus_decode_metal" $W $H $C $D $mode "$f" $frames >"$f.log" 2>&1; then
+                bad "$tag $mode metal: $(tail -1 "$f.log")"
+            elif "$OUT/corpus_cmp" $W $H $C $D "$ref" "$f" $(tolerance metal) >"$f.cmp" 2>&1; then ok
+            else bad "$tag $mode metal: $(grep -h TOLERANCE "$f.cmp" | head -1)"; fi
+        fi
+    done
+done
+
+echo "== malformed payload (duplicate zero-length block) is rejected"
+if "$OUT/corpus_decode_vk" --reject 426 258 420 "$here/malformed-dup-zero-length-block.pw" >"$OUT/reject-vk.log" 2>&1; then ok
+else bad "vulkan accepted or hung on the malformed payload: $(tail -1 "$OUT/reject-vk.log")"; fi
+if [ "$metal" = 1 ]; then
+    if "$OUT/corpus_decode_metal" --reject 426 258 420 "$here/malformed-dup-zero-length-block.pw" >"$OUT/reject-metal.log" 2>&1; then ok
+    else bad "metal accepted or hung on the malformed payload: $(tail -1 "$OUT/reject-metal.log")"; fi
+fi
+
+paths="vulkan compute (bit-exact) + fragment"
+[ "$metal" = 1 ] && paths="$paths + metal"
+echo "v1 corpus [$paths]: $pass passed, $fail failed"
+[ "$fail" = 0 ] || exit 1
