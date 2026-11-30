@@ -92,7 +92,7 @@ Codec** is PyroWave.
 | Setting | PC (Qt) | Android | iPhone / iPad | Apple TV | Default | What it does |
 |---|---|---|---|---|---|---|
 | Codec | **Video codec** → PyroWave | **Change codec settings** → PyroWave | **Preferred Codec** → PyroWave | **Preferred Codec** → PyroWave | off (Automatic / Auto) | Turns PyroWave on; see above. |
-| Bitrate | **Video bitrate** (the regular slider; 5–3000 Mbps in 5 Mbps steps while PyroWave is selected) | **Video bitrate** (the regular one, Basic Settings) | **PyroWave Bitrate** (separate slider: 100, 150, 200, 300, 450, 600, 800 Mbps) | **PyroWave Bitrate** (same values) | PC: the codec author's recommendation for the resolution, frame rate, 4:4:4 and HDR (shown as **Use Default (… Mbps)**); Android: your regular bitrate; iOS/tvOS: 150 Mbps | The stream budget, including FEC and packet overhead. The host subtracts audio and overhead to set the encoder bitrate. On iOS/tvOS the regular bitrate is still used for other codecs. |
+| Bitrate | **Video bitrate** (the regular slider; 5–3000 Mbps in 5 Mbps steps while PyroWave is selected) | **Video bitrate** (the regular slider; 5–3000 Mbps in 5 Mbps steps while PyroWave is selected) | **Bitrate** (the regular slider; 5–3000 Mbps while PyroWave is selected) | **Bitrate** (the regular list, *Basic Configuration*; entries marked "(PyroWave)", 600–3000 Mbps, apply only with PyroWave) | PC: the codec author's recommendation for the resolution, frame rate, 4:4:4 and HDR, never below 200 Mbps (shown as **Use Default (… Mbps)**); Android, iOS/tvOS: your bitrate, raised to at least 200 Mbps when you choose PyroWave | The stream budget, including FEC and packet overhead. The host subtracts audio and overhead to set the encoder bitrate. There is one bitrate setting for every codec; no client has a separate PyroWave bitrate. PyroWave needs at least 200 Mbps: below that the picture loses detail, and the clients say so in Settings and when the stream starts ("PyroWave is set to *N* Mbps. It needs at least 200 Mbps; below that the picture loses detail."). Choosing PyroWave raises a lower bitrate to 200 Mbps; switching back to another codec resets the bitrate to the default for the resolution and frame rate (Apple TV: the next time Moonlight opens or starts a stream). |
 | Frame pace | **Packet speed (Mbps)**, 0–9999; **Automatic** = 0 | set by calibration, per host | set by calibration, per host | set by calibration, per host | Automatic (0) | How fast each frame is sent (the burst rate), separate from the bitrate. A lower pace reduces loss bursts that make the picture shimmer. The host caps it at its link speed and raises it if needed to carry the bitrate. On the PC you can type it, and applying a calibration result fills it in. On the other clients only calibration sets it (**Forget Calibration** clears it). |
 | Hold last good frame | **Hold Last Good PyroWave Frame** (checkbox below **Packet speed (Mbps)**) | **Hold Last Good PyroWave Frame** (Advanced Settings, under *PyroWave late frames*) | **Hold Last Good PyroWave Frame** (No / Yes) | **Hold Last Good PyroWave Frame** | off | When a frame arrives with packets missing, keeps the last complete frame on screen instead of a damaged one. If loss continues, partial frames are decoded again after about 100 ms, so motion never freezes for longer. On Android, frames cut short by *PyroWave late frames* are not held. |
 | Late frames | — | **PyroWave late frames**: *Off (show late frames late)*, *Sharper (cut fewer frames)*, *Balanced (Recommended)*, *Smoother (cut more frames, more blur)* | — | — | Balanced | Android only, and only with **Video frame pacing** = *Sync to host frame timing*. A frame still arriving when it should be shown is cut short and shown with what has arrived (a little blurred) instead of a refresh late. |
@@ -149,8 +149,9 @@ off, so the calibrated bitrate stays. The PC keeps one pace for all hosts.
 Long-press the host (Android: the PC's context menu) → **Calibrate PyroWave Link**. The entry
 appears only for hosts that advertise PyroWave.
 
-1. The intro shows what is tested. It uses your bitrate (Android: the regular **Video bitrate**;
-   iOS/tvOS: **PyroWave Bitrate**) and your frame rate. If the host was calibrated before, the
+1. The intro shows what is tested. It uses your frame rate and, while PyroWave is the chosen
+   codec, your bitrate (Android: **Video bitrate**; iOS/tvOS: **Bitrate**). With another codec
+   chosen it tests at 200 Mbps, because the bitrate is sized for that codec then. If the host was calibrated before, the
    intro also shows the saved result. Press **Start**, or **Forget Calibration** to drop the
    saved pace.
 2. **Calibrating PyroWave Link** shows progress (**Stop** cancels).
@@ -158,7 +159,7 @@ appears only for hosts that advertise PyroWave.
    *M* Mbps including FEC (…). Frame pacing: *N* Mbps confirmed on this *L* Mbps path. …". Later
    PyroWave streams to this host ask it to pace frames at that speed, and the next calibration
    intro shows the saved summary ("Calibrated frame pace *N* Mbps …"). If your bitrate (Android:
-   **Video bitrate**; iOS/tvOS: **PyroWave Bitrate**) is above the confirmed budget, the result
+   **Video bitrate**; iOS/tvOS: **Bitrate**) is above the confirmed budget, the result
    also tells you the highest safe value.
 
 The pace is stored **per host** on these clients. Calibration doesn't change your bitrate there;
@@ -195,7 +196,6 @@ Reduce your bitrate" warning, never in place of it.
 | PyroWave isn't in the PC's codec list | No paired host has advertised PyroWave yet: pair with a Vibeshine host (its `pyrowave` setting enabled) and let it come online. The build must have PyroWave: Windows x64, macOS or the Linux x86_64 AppImage (not Steam Link or Windows arm64). |
 | "Your host PC doesn't support PyroWave …" | The host is stock Sunshine / GFE, Vibeshine with `pyrowave = disabled`, or a host GPU that can't run the encoder. The stream uses a standard codec. |
 | "… can't decode PyroWave …" | The client GPU or driver lacks the Vulkan features listed [above](#client-requirements) (Android: Android 10+, 64-bit). Update the GPU driver or use another codec. |
-| Connection fails right after picking PyroWave (iOS/tvOS) | The host advertised PyroWave but didn't confirm it during the RTSP handshake. The client asks for PyroWave only, so it fails instead of streaming another codec at the PyroWave bitrate. Update the host or choose another codec for it. |
 | Fine detail or text shimmers; *frames with missing packets* rises; the severe-loss warning shows | Packets are being lost. Lower the bitrate, run [calibration](#link-calibration), or on the PC lower **Packet speed (Mbps)**. Use wired Ethernet at both ends. On Windows, press **Fix it** if the receive-buffer warning shows. Optionally turn on **Hold Last Good PyroWave Frame** to hide short loss bursts. |
 | Stutter at high resolution / frame rate | The device can't decode fast enough. On the PC, run the decoder step of calibration: it lowers the bitrate until the device keeps up, or marks the format *Can't keep up*. Lower the resolution, frame rate or bitrate. On Linux, readback/upload can limit the frame rate. On Android, try **PyroWave late frames** = *Smoother*. |
 | Launch warning that the bitrate exceeds the wired link (PC) | Lower **Video bitrate** below the link figure shown, or calibrate. |
@@ -216,9 +216,11 @@ MPEG-2 codec bit as PyroWave.
   a standard video codec instead." The stream uses the stock default bitrate for its resolution
   and frame rate, not the PyroWave-sized one (custom and calibrated values included).
 - **Android:** the stream shows "Your host PC doesn't support PyroWave (it needs Vibeshine). The
-  stream will use another codec." It uses your regular **Video bitrate**.
-- **iPhone / iPad / Apple TV:** the stream uses the standard codec and the regular bitrate
-  setting. **PyroWave Bitrate** applies only to PyroWave streams.
+  stream will use another codec." Like the PC, it uses the stock default bitrate for the
+  resolution and frame rate, not the PyroWave-sized **Video bitrate**.
+- **iPhone / iPad / Apple TV:** the stream uses the standard codec at the stock default bitrate
+  for the resolution and frame rate, not the PyroWave-sized **Bitrate**. The same happens when a
+  host advertises PyroWave but doesn't confirm it during the RTSP handshake.
 - Calibration is offered only to hosts that advertise PyroWave. Hold-last-frame, the
   packet-loss warning and the link hint act only on PyroWave streams.
 
