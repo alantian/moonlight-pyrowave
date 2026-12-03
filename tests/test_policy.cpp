@@ -29,6 +29,8 @@ TEST(bitrate_recommended_golden)
     };
     for (const auto& v : vectors) {
         const int kbps = pyroWaveRecommendedImageKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        // The former name stays as an alias until the clients move.
+        CHECK_EQ(pyroWaveRecommendedKbps(v.w, v.h, v.fps, v.c444, v.hdr), kbps);
         if (kbps != v.kbps) {
             std::fprintf(stderr, "  golden %dx%d@%d 444=%d hdr=%d: %d\n", v.w, v.h, v.fps, v.c444, v.hdr, kbps);
         }

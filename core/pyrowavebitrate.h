@@ -81,3 +81,11 @@ inline int pyroWaveRecommendedImageKbps(int width, int height, int fps, bool chr
     const double kbps = pyroWaveKbpsForQuality(width, height, fps, chroma444, hdr, kPyroWaveGoodQualityDb);
     return int(std::ceil(kbps / 5000.0)) * 5000;
 }
+
+// Former name, kept until the clients move to pyroWaveRecommendedImageKbps()
+// (backlog pyrowave-auto-bitrate-clients). This is an image rate, not the wire
+// budget: see PyroWaveCalibration::defaultWireKbps().
+inline int pyroWaveRecommendedKbps(int width, int height, int fps, bool chroma444, bool hdr)
+{
+    return pyroWaveRecommendedImageKbps(width, height, fps, chroma444, hdr);
+}
