@@ -15,13 +15,21 @@ Upstream pins (sha256 of the codeload.github.com tar.gz; the same values are in 
 submodule revisions that Granite commit pins. The native Metal port, codec/src/metal, comes from
 the same pyrowave revision.)
 
-Bitstream: pyrowave "v1" (frozen upstream 2026-10-03; 186f0393 already emitted v1). The host
-(Vibeshine) pins 186f0393 and advertises a=x-ss-pyrowave.bitstream:186f0393; clients keep
-advertising/accepting that id (common-c PYROWAVE_BITSTREAM_ID) until the v1-family allowlist
-lands (workspace backlog cc-pyrowave-v1-allowlist). The pin may move ahead of the host within
-v1 only, and only when the v1 corpus gate passes (tests/corpus/run.sh, part of tests/run.sh):
-the host encoder's frozen payloads must decode bit-exactly on the Vulkan compute path and within
-tolerance on the fragment path and the native Metal decoder.
+Bitstream: pyrowave "v1" (frozen upstream 2026-10-03; 186f0393 already emitted v1). Host pins
+(checked by the workspace's tools/pyrowave-pin-check.sh, which parses the two "pins <id>"
+phrases of the next sentence; keep their form):
+Vibeshine master, i.e. the host (Vibeshine) pins 186f0393; Vibeshine canary pins a32b05e0
+(Granite 53090429: this file's pins) plus two encoder-only rate-allocation patches (its
+patches/v1/02-shader-sources: 0012 weight discarded wavelet blocks, 0013 price marginal
+distortion; analyze_rate_control.comp and wavelet_quant.comp, not in codec/src because clients
+only decode). Both branches advertise a=x-ss-pyrowave.bitstream:186f0393: on the wire that id is
+a compatibility id for frozen v1, no longer the host's codec commit. Clients advertise it
+(common-c PYROWAVE_BITSTREAM_ID) and accept the v1 family (common-c allowlist: 186f0393,
+a32b05e0). The pin may move ahead of the host within v1 only, and only when the v1 corpus gate
+passes (tests/corpus/run.sh, part of tests/run.sh; needs a real GPU): the frozen payloads of
+every host encoder (sets v1-186f0393 = master's, v1-a32b05e0-vibeshine = canary's) must decode
+bit-exactly to the 186f0393 decoder on the Vulkan compute path and within tolerance on the
+fragment path and the native Metal decoder.
 
 History: 186f0393 (moonlight-pyrowave a454f5b, Metal from a32b05e) -> a32b05e (backlog
 pyrowave-codec-v1-bump). Upstream changes that reach clients: fragment-path iDWT edge fix

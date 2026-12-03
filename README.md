@@ -36,7 +36,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `build/Android.mk` | ndk-build: `pyrowave-shared` (codec .so, 64-bit ABIs) and `pyrowave-core` (framing + LZ4, static) |
 | `build/xcode-run-script.sh` | Xcode: builds `libpyrowave.a` (Vulkan codec + core framing/LZ4) and optionally a symbol-isolated `libpyrowave-metal.a` per Apple SDK, offline from `codec/src` |
 | `tests/run.sh` | host-compiler build of core + unit tests (framing, LZ4, policy vectors), then the v1 corpus |
-| `tests/corpus/` | v1 codec compatibility corpus: host-encoder (186f0393) payloads, expected decode hashes, Vulkan/Metal decode harness (`run.sh`; skipped without a Vulkan device), generator in `tools/` |
+| `tests/corpus/` | v1 codec compatibility corpus: host-encoder payloads (Vibeshine master 186f0393, canary a32b05e0 + its rate-allocation patches), expected decode hashes, Vulkan/Metal decode harness (`run.sh`; skipped without a Vulkan device), generator in `tools/` |
 | `docs/USER-GUIDE.md` | **user guide**: PyroWave settings per client, link calibration, overlay, troubleshooting (linked from each client README) |
 | `docs/compression.md` | LZ4 transport summary |
 
@@ -65,8 +65,9 @@ Clients include core headers by bare name (`#include "pyrowaveframing.h"`).
 - `codec/src` changes only through `codec/patches` + `codec/fetch.sh --regenerate`.
 - The codec pin (today pyrowave a32b05e) moves only **within bitstream v1** (frozen upstream
   2026-10-03), and only when the v1 compatibility corpus (`tests/corpus/run.sh`: payloads from the
-  host's 186f0393 encoder) decodes on Vulkan compute bit-exactly like the 186f0393 decoder built
-  live on the same GPU (hashes recorded on MoltenVK are informational), and
+  host's encoders, Vibeshine master's 186f0393 and canary's a32b05e0 with its rate-allocation
+  patches) decodes on Vulkan compute bit-exactly like the 186f0393 decoder built
+  live on the same GPU (the recorded hashes are informational), and
   within tolerance on the fragment path and the native Metal decoder. The host (Vibeshine) does
   not have to move with us. A header/library pair must always come from one revision (the CPU
   P16 format enums changed value between 186f0393 + our old 0004 and upstream's C API 1.0).
