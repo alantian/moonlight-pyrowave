@@ -1,19 +1,51 @@
 #!/usr/bin/env bash
-# Regenerate the frozen v1 corpus (tests/corpus/v1-186f0393 + expected.txt). NOT part of the gate:
-# the corpus is frozen, regenerate only to add streams, and keep the encoder at the host's revision.
+# Regenerate a frozen v1 corpus set (tests/corpus/<set> + its expected file). NOT part of the gate:
+# the sets are frozen, regenerate only to add streams, and keep the encoder at the host's revision.
 #
-# usage: gen-corpus.sh <host codec tree> <scratch dir>
-#   <host codec tree>  codec/src of a moonlight-pyrowave commit that pins the HOST's pyrowave
-#                      (Vibeshine: 186f0393), e.g. `git archive a454f5b codec/src | tar -x -C DIR`
+# usage: gen-corpus.sh <host codec tree> <scratch dir> [<set>]
+#   <set>  v1-186f0393 (default): Vibeshine master's encoder. <host codec tree> = codec/src of a
+#          moonlight-pyrowave commit that pins pyrowave 186f0393, e.g.
+#          `git archive a454f5b codec/src | tar -x -C DIR`. Hashes -> expected.txt.
+#          v1-a32b05e0-vibeshine: Vibeshine canary's encoder (pyrowave a32b05e + its two
+#          rate-allocation patches). <host codec tree> = codec/src of a commit that pins a32b05e;
+#          it is copied to the scratch dir, tools/host-vibeshine-canary/*.patch (encoder shader
+#          source) is applied and the touched programs are recompiled (tools/recompile-program.py;
+#          needs glslangValidator, spirv-opt, spirv-val, python3). Hashes ->
+#          v1-a32b05e0-vibeshine.expected.txt.
 # Needs cmake, ffmpeg, a C++17 compiler and a Vulkan device (macOS: Homebrew MoltenVK, see run.sh).
 # Encodes tools/gen-inputs.sh frames with tools/pw_enc.cpp (Vibeshine's encoder calls) and writes
-# the reference decodes' sha256 (Vulkan compute path of the same host tree) to expected.txt.
+# the reference decodes' sha256 (Vulkan compute path of the same host tree) to the expected file.
 set -euo pipefail
-tree="$(cd "${1:?usage: gen-corpus.sh <host codec tree> <scratch dir>}" && pwd)"
-work="${2:?usage: gen-corpus.sh <host codec tree> <scratch dir>}"
+usage="usage: gen-corpus.sh <host codec tree> <scratch dir> [v1-186f0393|v1-a32b05e0-vibeshine]"
+tree="$(cd "${1:?$usage}" && pwd)"
+work="${2:?$usage}"
+set_name="${3:-v1-186f0393}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$work"
 work="$(cd "$work" && pwd)"
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d ' ' -f 1
+    else shasum -a 256 "$1" | cut -d ' ' -f 1; fi
+}
+case "$set_name" in
+    v1-186f0393) expected_file="$here/expected.txt" ;;
+    v1-a32b05e0-vibeshine)
+        expected_file="$here/$set_name.expected.txt"
+        rm -rf "$work/host-tree"
+        cp -R "$tree" "$work/host-tree"
+        tree="$work/host-tree"
+        # GIT_CEILING_DIRECTORIES: inside an enclosing repository git apply would otherwise resolve
+        # the paths against that repository and silently skip them; the reverse check proves the
+        # patch really landed.
+        apply() { GIT_CEILING_DIRECTORIES="$work" git -C "$tree" apply -p1 "$@"; }
+        for p in "$here"/tools/host-vibeshine-canary/*.patch; do
+            apply "$p"
+            apply --reverse --check "$p" || { echo "host patch not applied: $p" >&2; exit 1; }
+        done
+        python3 "$here/tools/recompile-program.py" --shaders "$tree/shaders" analyze_rate_control wavelet_quant
+        ;;
+    *) echo "$usage" >&2; exit 2 ;;
+esac
 if [ "$(uname -s)" = Darwin ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
     for prefix in /opt/homebrew /usr/local; do
         if [ -f "$prefix/etc/vulkan/icd.d/MoltenVK_icd.json" ]; then
@@ -35,7 +67,7 @@ c++ -std=c++17 -O2 -I"$tree" -I"$tree/Granite/third_party/khronos/vulkan-headers
     "$here/corpus_decode_vk.cpp" -L"$work/build" -lpyrowave-shared -Wl,-rpath,"$work/build" -o "$work/decode_ref"
 
 "$here/tools/gen-inputs.sh" "$work/in"
-out="$here/v1-186f0393"
+out="$here/$set_name"
 mkdir -p "$out" "$work/ref"
 find "$out" -name '*.pw' -exec rm -f {} +
 expected="$work/expected.txt"
@@ -55,11 +87,11 @@ for res in 640x360 426x258; do
             for mode in whole records partial; do
                 "$work/decode_ref" $W $H $C $D $mode compute "$work/ref/${tag}_$mode.yuv" \
                     "$out/$tag.f00" "$out/$tag.f01" "$out/$tag.f02"
-                echo "$tag $mode $(shasum -a 256 "$work/ref/${tag}_$mode.yuv" | cut -d ' ' -f 1)" >>"$expected"
+                echo "$tag $mode $(sha256 "$work/ref/${tag}_$mode.yuv")" >>"$expected"
             done
         done
     done
 done
-{ sed -n '/^#/p' "$here/expected.txt"; cat "$expected"; } >"$work/expected.new"
-mv "$work/expected.new" "$here/expected.txt"
+{ [ ! -f "$expected_file" ] || sed -n '/^#/p' "$expected_file"; cat "$expected"; } >"$work/expected.new"
+mv "$work/expected.new" "$expected_file"
 echo "corpus: $(ls "$out" | wc -l | tr -d ' ') frames, $(du -sh "$out" | cut -f 1)"
