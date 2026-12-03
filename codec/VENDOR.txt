@@ -53,6 +53,11 @@ Patches (applied in name order with `git apply -p1` to the pruned tree):
   0020-c-api-d3d11-import-check-context-timing
                                          C API edits moonlight-qt had made directly in the vendored
                                          tree (D3D11 import check, decode context timing, NT handles only)
+  0021-decoder-skip-empty-detail-bands   4:4:4 compute decode: skip level-0 dequant of components whose
+                                         finest detail bands have no records on two consecutive frames;
+                                         the final iDWT supplies the zeros (idwt.comp LowpassOnly, spec
+                                         constant 2; idwt SPIR-V regenerated). Output unchanged. From
+                                         Nonary/moonlight-qt 0d3d22ea + 5ffc1f4a (its patches/v1/04)
   0101-delos-granite-query-pool-without-wait
                                          Granite timestamp queries without WAIT_BIT (Adreno freeze, from
                                          DELOS-STREAM/moonlight-android 7ce3e6b4). Was Android-only
@@ -67,7 +72,7 @@ Dropped at the a32b05e bump:
                                          never mix a header and a library from different pins)
 codec/fetch.sh --android is still accepted (applies codec/patches/android/*.patch, -p1; none today).
 
-Patch headers 0006/0010 mention scripts/regenerate-pyrowave-*.py: those helpers live in
+Patch headers 0006/0010/0021 mention scripts/regenerate-pyrowave-*.py: those helpers live in
 codec/scripts/ (paths default to codec/src/shaders; need glslangValidator, spirv-opt, spirv-val).
 They replace only their own programs in shaders/slangmosh.hpp, so every other SPIR-V program
 stays byte-identical to upstream's.

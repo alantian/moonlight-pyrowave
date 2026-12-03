@@ -21,7 +21,7 @@ Plain C++17. `core/` has no Qt, SDL, JNI, Apple or FFmpeg dependency (checked by
 | `codec/src.sha256` | tree hash of `codec/src` (checked offline by `tests/run.sh`) |
 | `codec/metal/pyrowave_metal_symbols.h` | renames the native Metal port's symbols (`pyrowave_mtl_*`) so it links next to the Vulkan library |
 | `codec/volk_platform.c` | volk wrapper TU (platform surface defines for that one file) |
-| `codec/scripts/` | SPIR-V bank regenerators used to produce patches 0006 / 0010 |
+| `codec/scripts/` | SPIR-V bank regenerators used to produce patches 0006 / 0010 / 0021 |
 | `core/pyrowaveframing.*` | frame parser: record + length-prefixed framing, partial frames, host resolution cap |
 | `core/pyrowavecompression.*` | independent LZ4 detail groups (expander + encoder), gated on negotiation |
 | `core/pyrowavebitrate.h`, `pyrowavebandwidth.h` | bitrate model (author's regression) and wire budget model |
