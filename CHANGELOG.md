@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — clients adopt the wire-budget default (backlog `pyrowave-auto-bitrate-clients`)
+
+- `docs/USER-GUIDE.md`: the PyroWave bitrate is the total wire budget; the default is the author's
+  image recommendation as a wire rate (`defaultWireKbps()`: 1080p60 285, 1440p60 360, 4K60
+  365 Mbps), never below 200 Mbps. Qt applies it as its automatic bitrate (fine-tuned at stream
+  start for the host's FEC fields and the route's packet size); Android and iOS/tvOS raise the
+  bitrate to at least it when PyroWave is chosen. No core change: the clients call the existing
+  `defaultWireKbps()` / `pyroWaveRecommendedImageKbps()`; Qt no longer uses the
+  `pyroWaveRecommendedKbps()` alias.
+
 ## Unreleased — wire-budget bitrate (backlog `pyrowave-wire-budget-bitrate`)
 
 - Bitrate model follows Vibeshine canary 32a76865b / Nonary/moonlight-qt 8a33aefd: the Moonlight
