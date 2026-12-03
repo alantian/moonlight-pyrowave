@@ -14,6 +14,9 @@
   to the live 186f0393 decoder, fragment / Metal within tolerance) and reports per set.
 - `tests/corpus/tools/gen-corpus.sh <tree> <scratch> [<set>]` generates either set (sha256sum or
   shasum; `git apply` no longer skips the host patch inside an enclosing repository).
+- `tests/corpus/tools/host-vibeshine-canary/encoder-sources.txt`: git blob ids of the 11 encoder
+  source files the set was encoded from (all identical to canary 63f1fcbd2's vendored files); the
+  workspace's `tools/pyrowave-pin-check.sh` reports when the host encoder moves away from them.
 - `codec/VENDOR.txt`: host pin per Vibeshine branch (master 186f0393, canary a32b05e0); the stale
   "until the v1-family allowlist lands" sentence is gone (common-c accepts both ids).
 - Reviewed Nonary/moonlight-qt `pyrowave/patches/v1/01-native-integration` and

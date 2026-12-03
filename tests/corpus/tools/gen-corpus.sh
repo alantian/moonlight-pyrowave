@@ -43,6 +43,19 @@ case "$set_name" in
             apply --reverse --check "$p" || { echo "host patch not applied: $p" >&2; exit 1; }
         done
         python3 "$here/tools/recompile-program.py" --shaders "$tree/shaders" analyze_rate_control wavelet_quant
+        # Git blob ids of the encoder's sources as encoded from. The workspace's
+        # tools/pyrowave-pin-check.sh compares them with Vibeshine canary's vendored files: a
+        # difference means the host encoder changed and this set must be regenerated.
+        {
+            echo "# git blob id, path in the pyrowave tree: encoder sources of the v1-a32b05e0-vibeshine set"
+            echo "# (written by tools/gen-corpus.sh; read by the workspace's tools/pyrowave-pin-check.sh)"
+            for f in pyrowave_encoder.cpp shaders/constants.h shaders/dwt.comp shaders/dwt_common.h \
+                     shaders/dwt_quant_scale.h shaders/dwt_swizzle.h shaders/wavelet_quant.comp \
+                     shaders/analyze_rate_control.comp shaders/analyze_rate_control_finalize.comp \
+                     shaders/resolve_rate_control.comp shaders/block_packing.comp; do
+                echo "$(git hash-object "$tree/$f") $f"
+            done
+        } >"$here/tools/host-vibeshine-canary/encoder-sources.txt"
         ;;
     *) echo "$usage" >&2; exit 2 ;;
 esac
