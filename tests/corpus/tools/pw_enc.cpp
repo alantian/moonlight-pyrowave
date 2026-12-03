@@ -1,7 +1,8 @@
 // v1 corpus generator (not part of the gate): encode raw planar YUV frames with the PyroWave C++
 // Encoder API exactly like Vibeshine's src/platform/linux/pyrowave_core.cpp
 // (Encoder::init / encode with target_size = budget / packetize), R8 or R16_UNORM planes.
-// Built against the HOST's codec revision (pyrowave 186f0393 + patches) by gen-corpus.sh.
+// Built against the HOST's codec tree (Vibeshine master: pyrowave 186f0393 + patches; canary:
+// a32b05e + tools/host-vibeshine-canary) by gen-corpus.sh.
 // Writes <prefix>.fNN.pw  : one packet (boundary UINT32_MAX = Vibeshine record-mode payload)
 //        <prefix>.fNN.pkts: u32 count, {u32 size, bytes}* (boundary 1024 = length-prefixed mode;
 //                           not used by the corpus)

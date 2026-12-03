@@ -1,0 +1,13 @@
+# git blob id, path in the pyrowave tree: encoder sources of the v1-a32b05e0-vibeshine set
+# (written by tools/gen-corpus.sh; read by the workspace's tools/pyrowave-pin-check.sh)
+96c4c6367c03c1a3f6b06d5bd4a0159a9fe8b23e pyrowave_encoder.cpp
+8443949c8edb7c470ccdc7c48ff8f8066f438c01 shaders/constants.h
+4a6b1d1919785dc228d97e2679d8b15d8544e642 shaders/dwt.comp
+06b773eef91d323ac27044bbf0960797ca18614d shaders/dwt_common.h
+9f53d14edf6fd67f9a678d58f98c44d1f1a23e04 shaders/dwt_quant_scale.h
+63b1088234590401b04de7a793abc9ece533dfbf shaders/dwt_swizzle.h
+f7c91b9b8e4f57418d04d9f927d3e6a8df8d3231 shaders/wavelet_quant.comp
+f2df83aea73c7f6844397617fdce1b5c4f135b7e shaders/analyze_rate_control.comp
+2f9017a5b60d161816183edee84309ade56b0758 shaders/analyze_rate_control_finalize.comp
+0b8f8e2203388d12b50872eba215415df2a78f1f shaders/resolve_rate_control.comp
+7c964583bee4d03cd6511f733ddd568dd002d224 shaders/block_packing.comp

@@ -14,8 +14,9 @@
 #   2. every core header compiles on its own
 #   3. codec/src matches codec/src.sha256 (no hand edits to the generated tree; offline)
 #   4. unit tests: tests/test_framing.cpp (framing + LZ4 vectors), tests/test_policy.cpp
-#   5. v1 compatibility corpus: the pinned codec decodes the host encoder's (186f0393) frozen
-#      payloads bit-exactly (Vulkan compute) / within tolerance (fragment, Metal); see
+#   5. v1 compatibility corpus: the pinned codec decodes the host encoders' frozen payloads
+#      (Vibeshine master 186f0393, canary a32b05e0) bit-exactly (Vulkan compute) / within
+#      tolerance (fragment, Metal); see
 #      tests/corpus/run.sh. Skipped with a message when no Vulkan runtime is present.
 set -euo pipefail
 

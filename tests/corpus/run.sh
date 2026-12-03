@@ -1,27 +1,37 @@
 #!/usr/bin/env bash
 # v1 compatibility corpus gate: the pinned codec (codec/src) must decode what the host's
-# pyrowave 186f0393 encoder sends exactly like the 186f0393 decoder does. Every codec pin bump
-# must pass this (codec/VENDOR.txt). bash 3.2 / BSD safe; needs cmake, a C++17 compiler and a
-# Vulkan runtime with a PyroWave-capable device (macOS: Homebrew molten-vk + vulkan-loader).
+# encoders send exactly like the 186f0393 decoder does. Every codec pin bump must pass this
+# (codec/VENDOR.txt). bash 3.2 / BSD safe; needs cmake, a C++17 compiler and a Vulkan runtime with
+# a PyroWave-capable device, i.e. a real GPU (macOS: Homebrew molten-vk + vulkan-loader).
 #
-# Checks, for every corpus stream (tests/corpus/expected.txt) and feeding mode (whole, records,
-# partial; see feed.hpp):
+# Frozen sets, one per host encoder (both are bitstream v1, advertised as 186f0393):
+#   v1-186f0393            Vibeshine master: pyrowave 186f0393 + its patches (expected.txt)
+#   v1-a32b05e0-vibeshine  Vibeshine canary: pyrowave a32b05e + its two encoder rate-allocation
+#                          patches, tools/host-vibeshine-canary (v1-a32b05e0-vibeshine.expected.txt)
+#
+# Checks, for every stream of every set and feeding mode (whole, records, partial; see feed.hpp):
 #   1. Vulkan compute path: decoded planes are BIT-EXACT to the 186f0393 reference decoder run on
 #      the SAME device. The reference is built live from this repo's history (git archive of
 #      REF_COMMIT's codec/src = pyrowave 186f0393 + patches, the host's decoder), so the gate is
 #      device-independent: FP16 / subgroup-size variants may legitimately give other bits on other
-#      GPUs, but both trees must agree on any one GPU. expected.txt (sha256 recorded on MoltenVK,
-#      Apple M4 Max) is informational: a mismatch only warns. Without the history (shallow clone,
-#      tarball) the gate falls back to expected.txt and a mismatch fails only with PW_CORPUS=1.
+#      GPUs, but both trees must agree on any one GPU. The expected files (sha256 recorded on the
+#      device named in their header) are informational: a mismatch only warns. Without the history
+#      (shallow clone, tarball) the gate falls back to them and a mismatch fails only with
+#      PW_CORPUS=1.
 #   2. Vulkan fragment path: within tolerance of 1
 #   3. macOS only, native Metal decoder (codec/src/metal as moonlight-qt builds it): within tolerance
 #   4. the crafted duplicate zero-length block (malformed-dup-zero-length-block.pw) is rejected by
 #      push_packet on Vulkan (patch 0003) and Metal (patch 0012) instead of hanging
 # Tolerances (fragment and Metal are different float paths; reference = compute output of this run),
 # per plane, max |diff| at 8 / 16 bits and PSNR:
-#   Metal     1 / 514 / >= 60 dB   (measured on the corpus: 1 / 128 / 67.6 dB)
-#   fragment  4 / 1028 / >= 55 dB  (measured: 3 / 904 / 58.3 dB; the 186f0393 fragment path, before
-#                                   upstream a0d2e71, is ~30 LSB / 53 dB here and would fail)
+#   Metal     1 / 514 / >= 60 dB   (measured on v1-186f0393: 1 / 128 / 67.6 dB)
+#   fragment  4 / 1028 / >= 55 dB  (measured on v1-186f0393: 3 / 904 / 58.3 dB; the 186f0393
+#                                   fragment path, before upstream a0d2e71, is ~30 LSB / 53 dB
+#                                   here and would fail)
+# A software rasterizer is not a supported device. Mesa lavapipe's default subgroup size is 8,
+# where the 186f0393 reference decoder legitimately differs from the pin (upstream a32b05e fixed
+# dequant for subgroups < 16). With LP_NATIVE_VECTOR_WIDTH=512 (subgroup 16) the compute checks
+# of both sets pass, but the driver crashes in the fragment path (Mesa 26.3.1), so the gate fails.
 # A broken decode is ~20 dB. Upstream's fragment path cannot decode streams smaller than ~256 px
 # in either dimension (both 186f0393 and a32b05e), so the corpus uses 640x360 and 426x258
 # (odd chroma sizes, not multiples of 32).
@@ -103,14 +113,14 @@ if git -C "$repo" rev-parse -q --verify "$REF_COMMIT^{commit}" >/dev/null 2>&1; 
     have_ref=1
 else
     echo "WARNING: reference commit $REF_COMMIT is not in this repository's history (shallow clone?)."
-    echo "         Falling back to expected.txt, recorded on MoltenVK / Apple M4 Max; other GPUs may"
-    echo "         differ legitimately. Run the gate from a full clone for the device-independent check."
+    echo "         Falling back to the recorded hashes (expected.txt: MoltenVK / Apple M4 Max); other GPUs"
+    echo "         may differ legitimately. Run the gate from a full clone for the device-independent check."
 fi
 
 "$OUT/corpus_decode_vk" --probe >"$OUT/probe.log" 2>&1
 case $? in
     0) ;;
-    77) skip "no Vulkan device usable by PyroWave (set VK_ICD_FILENAMES / install a Vulkan driver)" ;;
+    77) skip "no Vulkan device usable by PyroWave: both corpus sets need a real GPU (set VK_ICD_FILENAMES / install a Vulkan driver)" ;;
     *) tail -5 "$OUT/probe.log"; echo "Vulkan probe FAILED"; exit 1 ;;
 esac
 
@@ -131,11 +141,17 @@ tolerance() {
     esac
 }
 
-dec="$OUT/dec"
-mkdir -p "$dec"
-corpus="$here/v1-186f0393"
-tags="$(grep -v '^#' "$here/expected.txt" | cut -d ' ' -f 1 | uniq)"
-[ -n "$tags" ] || { echo "empty corpus"; exit 1; }
+# expected_file <set>: the set's recorded hashes (and its stream list)
+expected_file() {
+    case "$1" in
+        v1-186f0393) echo "$here/expected.txt" ;;
+        *) echo "$here/$1.expected.txt" ;;
+    esac
+}
+sets="v1-186f0393 v1-a32b05e0-vibeshine"
+for set_name in $sets; do
+    [ -f "$(expected_file "$set_name")" ] && [ -d "$here/$set_name" ] || { echo "corpus set $set_name is missing"; exit 1; }
+done
 
 metal=0
 if [ "$os" = Darwin ] && [ "${PW_CORPUS_METAL:-1}" != 0 ]; then
@@ -157,12 +173,21 @@ if [ "$os" = Darwin ] && [ "${PW_CORPUS_METAL:-1}" != 0 ]; then
     fi
 fi
 
-echo "== decode corpus ($(echo "$tags" | wc -l | tr -d ' ') streams x whole/records/partial)"
+for set_name in $sets; do
+corpus="$here/$set_name"
+expected="$(expected_file "$set_name")"
+recorded_on="$(sed -n 's/^# Recorded on: //p' "$expected" | head -1)"
+dec="$OUT/dec/$set_name"
+mkdir -p "$dec"
+tags="$(grep -v '^#' "$expected" | cut -d ' ' -f 1 | uniq)"
+[ -n "$tags" ] || { echo "empty corpus set $set_name"; exit 1; }
+set_warn=0
+echo "== decode $set_name ($(echo "$tags" | wc -l | tr -d ' ') streams x whole/records/partial)"
 for tag in $tags; do
     geometry "$tag"
     frames="$corpus/$tag.f00 $corpus/$tag.f01 $corpus/$tag.f02"
     for mode in whole records partial; do
-        want="$(grep "^$tag $mode " "$here/expected.txt" | cut -d ' ' -f 3)"
+        want="$(grep "^$tag $mode " "$expected" | cut -d ' ' -f 3)"
         ref="$dec/${tag}_${mode}_compute.yuv"
         # shellcheck disable=SC2086
         if ! "$OUT/corpus_decode_vk" $W $H $C $D $mode compute "$ref" $frames >"$ref.log" 2>&1; then
@@ -176,10 +201,10 @@ for tag in $tags; do
                 bad "$tag $mode reference decoder: $(tail -1 "$r186.log")"
             elif cmp -s "$r186" "$ref"; then ok
             else bad "$tag $mode vulkan-compute: not bit-exact to the 186f0393 decoder on this device"; fi
-            [ "$got" = "$want" ] || warn=$((warn + 1))
+            [ "$got" = "$want" ] || set_warn=$((set_warn + 1))
         elif [ "$got" = "$want" ]; then ok
-        elif [ "${PW_CORPUS:-}" = 1 ]; then bad "$tag $mode vulkan-compute: differs from the recorded MoltenVK reference ($got)"
-        else warn=$((warn + 1)); echo "WARN $tag $mode vulkan-compute: differs from the recorded MoltenVK reference"; fi
+        elif [ "${PW_CORPUS:-}" = 1 ]; then bad "$tag $mode vulkan-compute: differs from the recorded reference ($got)"
+        else set_warn=$((set_warn + 1)); echo "WARN $tag $mode vulkan-compute: differs from the recorded reference"; fi
 
         f="$dec/${tag}_${mode}_fragment.yuv"
         # shellcheck disable=SC2086
@@ -198,6 +223,12 @@ for tag in $tags; do
         fi
     done
 done
+if [ "$set_warn" != 0 ]; then
+    warn=$((warn + set_warn))
+    echo "note: $set_name: $set_warn compute decodes differ from $(basename "$expected") (recorded on ${recorded_on:-another device});"
+    echo "      informational only when the live reference ran (another GPU may round differently)"
+fi
+done
 
 echo "== malformed payload (duplicate zero-length block) is rejected"
 if "$OUT/corpus_decode_vk" --reject 426 258 420 "$here/malformed-dup-zero-length-block.pw" >"$OUT/reject-vk.log" 2>&1; then ok
@@ -210,9 +241,5 @@ fi
 paths="vulkan compute (bit-exact) + fragment"
 [ "$metal" = 1 ] && paths="$paths + metal"
 if [ "$have_ref" = 1 ]; then paths="$paths; compute vs live 186f0393 reference"; else paths="$paths; compute vs expected.txt"; fi
-echo "v1 corpus [$paths]: $pass passed, $fail failed"
-if [ "$warn" != 0 ]; then
-    echo "note: $warn compute decodes differ from expected.txt (recorded on MoltenVK / Apple M4 Max);"
-    echo "      informational only when the live reference ran (another GPU may round differently)"
-fi
+echo "v1 corpus [$sets; $paths]: $pass passed, $fail failed"
 [ "$fail" = 0 ] || exit 1

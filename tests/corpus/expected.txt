@@ -3,6 +3,7 @@
 # Payloads: v1-186f0393/<tag>.fNN.pw, encoded by pyrowave 186f0393 + the host-equivalent patch set
 # (the encoder Vibeshine ships; codec/src at moonlight-pyrowave a454f5b) with tools/pw_enc.cpp.
 # Reference decoder: the same 186f0393 tree, Vulkan compute path, MoltenVK 1.4 on Apple M4 Max.
+# Recorded on: MoltenVK / Apple M4 Max
 # INFORMATIONAL: run.sh compares against the 186f0393 decoder built live on the same device;
 # these hashes are only the gate when that history is unavailable (other GPUs may differ).
 # tag = <W>x<H>_<chroma>_<depth>_<budget: hi = W*H/2 bytes, lo = W*H/10 bytes per frame>

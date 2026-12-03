@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — Vibeshine canary host pin (backlog `pyrowave-vibeshine-canary-pin`)
+
+- Vibeshine canary moved its vendored codec 186f0393 -> a32b05e0 / Granite 53090429 (the shared
+  pin) and added two encoder-only rate-allocation patches; master still vendors 186f0393. Both
+  keep advertising bitstream id 186f0393, now a compatibility id for frozen v1. No codec pin
+  move, no patch change, no wire change: `codec/src` is untouched.
+- `tests/corpus/v1-a32b05e0-vibeshine` (+ `.expected.txt`): second frozen set, 48 frames from the
+  canary encoder (a32b05e + `tests/corpus/tools/host-vibeshine-canary`, the host's two shader
+  source changes re-applied by reading and recompiled with `tools/recompile-program.py`), same
+  inputs and budgets as `v1-186f0393`. Encoded on Mesa lavapipe (subgroup 16), see the expected
+  file's header. `tests/corpus/run.sh` gates both sets with the same checks (compute bit-exact
+  to the live 186f0393 decoder, fragment / Metal within tolerance) and reports per set.
+- `tests/corpus/tools/gen-corpus.sh <tree> <scratch> [<set>]` generates either set (sha256sum or
+  shasum; `git apply` no longer skips the host patch inside an enclosing repository).
+- `tests/corpus/tools/host-vibeshine-canary/encoder-sources.txt`: git blob ids of the 11 encoder
+  source files the set was encoded from (all identical to canary 63f1fcbd2's vendored files); the
+  workspace's `tools/pyrowave-pin-check.sh` reports when the host encoder moves away from them.
+- `codec/VENDOR.txt`: host pin per Vibeshine branch (master 186f0393, canary a32b05e0); the stale
+  "until the v1-family allowlist lands" sentence is gone (common-c accepts both ids).
+- Reviewed Nonary/moonlight-qt `pyrowave/patches/v1/01-native-integration` and
+  `02-shader-sources` (533deea3): every decoder-side hunk is already in `codec/patches`
+  (0002, 0003, 0005, 0006, 0007, 0010, 0011, 0020); nothing to take. Vibeshine canary's own 01
+  patch adds host-side DMA-BUF import handling in Granite (capture import, not used by clients).
+
 ## Unreleased — P3a (backlog `pyrowave-shared-features`)
 
 - `core/pyrowaveholdlastframe.h`: the "Hold Last Good PyroWave Frame" decision (from
