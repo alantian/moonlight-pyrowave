@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — skip empty 4:4:4 detail bands (backlog `pyrowave-skip-empty-detail-bands`)
+
+- Codec patch `0021-decoder-skip-empty-detail-bands` (Nonary/moonlight-qt 0d3d22ea + 5ffc1f4a,
+  Chase Payne): on the Vulkan compute path with 4:4:4, a component whose three finest detail
+  bands have no records on two consecutive frames skips its level-0 dequant dispatches, and the
+  final iDWT supplies the zero detail coefficients (`idwt.comp` specialization constant 2,
+  `LowpassOnly`). A change in the set of such components falls back to ordinary reconstruction
+  for that frame. 4:2:0, the fragment path and the native Metal decoder are unchanged.
+  Decoder-internal: no negotiation, no wire change, decoded output identical.
+- The six idwt variants (four SPIR-V programs) were recompiled with the new
+  `codec/scripts/regenerate-pyrowave-idwt.py` (glslangValidator + spirv-opt -O + spirv-val); every
+  other program keeps its bytes. Control: run on the unpatched `idwt.comp` the helper reproduces
+  slangmosh's programs word for word except the SPIR-V generator id.
+- `tests/corpus/run.sh`: new check 5 replays each 4:4:4 stream's frozen frames as
+  `f00 f00 f02 f02 f01 f02 f02 f00`, which takes the fast path (component masks 6 and 7) and
+  falls back on every change; the sequence must be bit-exact to the same frames decoded one by
+  one (fresh decoders never take the fast path) and to the 186f0393 reference decoder.
+
 ## Unreleased — wire-budget bitrate (backlog `pyrowave-wire-budget-bitrate`)
 
 - Bitrate model follows Vibeshine canary 32a76865b / Nonary/moonlight-qt 8a33aefd: the Moonlight

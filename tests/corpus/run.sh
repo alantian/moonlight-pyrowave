@@ -22,6 +22,8 @@
 #   3. macOS only, native Metal decoder (codec/src/metal as moonlight-qt builds it): within tolerance
 #   4. the crafted duplicate zero-length block (malformed-dup-zero-length-block.pw) is rejected by
 #      push_packet on Vulkan (patch 0003) and Metal (patch 0012) instead of hanging
+#   5. 4:4:4 frame sequences that take the empty-detail-band fast path (patch 0021) on the compute
+#      path decode bit-exactly to the same frames decoded one by one, and to the 186f0393 decoder
 # Tolerances (fragment and Metal are different float paths; reference = compute output of this run),
 # per plane, max |diff| at 8 / 16 bits and PSNR:
 #   Metal     1 / 514 / >= 60 dB   (measured on v1-186f0393: 1 / 128 / 67.6 dB)
@@ -228,6 +230,59 @@ if [ "$set_warn" != 0 ]; then
     echo "note: $set_name: $set_warn compute decodes differ from $(basename "$expected") (recorded on ${recorded_on:-another device});"
     echo "      informational only when the live reference ran (another GPU may round differently)"
 fi
+done
+
+# Empty-detail-band fast path (patch 0021): a 4:4:4 compute decoder whose finest detail bands of
+# the same components are empty on two consecutive frames skips their dequant and lets the final
+# iDWT supply zeros. Every stream above is f00 f01 f02 with f01 never empty, so it never fires
+# there. Replaying the frozen frames as SEQ does (each payload is a complete intra frame); the
+# empty-component masks of these sets are 0 or 6 (Cb+Cr) for f00 / f02 of the _hi streams,
+# 6 for f00 and 6 or 7 (all three) for f02 of the _lo streams, and 0 for f01, so SEQ takes the
+# fast path for mask 6 (and 7 where f02 is 7) and falls back on every change of the set.
+# Checks: the sequence decode is bit-exact to the same frames each decoded by a fresh decoder
+# (which can never take the fast path: the same build with and without the optimisation), and
+# to the 186f0393 reference decoder when it was built.
+SEQ="f00 f00 f02 f02 f01 f02 f02 f00"
+for set_name in $sets; do
+corpus="$here/$set_name"
+dec="$OUT/dec/$set_name/seq"
+mkdir -p "$dec"
+tags="$(grep -v '^#' "$(expected_file "$set_name")" | cut -d ' ' -f 1 | uniq | grep '_444_')"
+echo "== $set_name: 4:4:4 frame sequences ($SEQ) x whole/partial, fast path vs per-frame decodes"
+for tag in $tags; do
+    geometry "$tag"
+    for mode in whole partial; do
+        single_ok=1
+        for f in f00 f01 f02; do
+            # shellcheck disable=SC2086
+            if ! "$OUT/corpus_decode_vk" $W $H $C $D $mode compute "$dec/${tag}_${mode}_$f.yuv" "$corpus/$tag.$f" \
+                    >"$dec/${tag}_${mode}_$f.log" 2>&1; then
+                bad "$tag $mode single frame $f: $(tail -1 "$dec/${tag}_${mode}_$f.log")"; single_ok=0
+            fi
+        done
+        [ "$single_ok" = 1 ] || continue
+        want_seq="$dec/${tag}_${mode}_frames.yuv" got_seq="$dec/${tag}_${mode}_seq.yuv" prefixes=""
+        : >"$want_seq"
+        for f in $SEQ; do
+            cat "$dec/${tag}_${mode}_$f.yuv" >>"$want_seq"
+            prefixes="$prefixes $corpus/$tag.$f"
+        done
+        # shellcheck disable=SC2086
+        if ! "$OUT/corpus_decode_vk" $W $H $C $D $mode compute "$got_seq" $prefixes >"$got_seq.log" 2>&1; then
+            bad "$tag $mode sequence: $(tail -1 "$got_seq.log")"; continue
+        fi
+        if cmp -s "$want_seq" "$got_seq"; then ok
+        else bad "$tag $mode sequence: differs from the same frames decoded one by one (fast path changed output)"; fi
+        if [ "$have_ref" = 1 ]; then
+            r186="$dec/${tag}_${mode}_seq_ref186f.yuv"
+            # shellcheck disable=SC2086
+            if ! "$OUT/corpus_decode_ref" $W $H $C $D $mode compute "$r186" $prefixes >"$r186.log" 2>&1; then
+                bad "$tag $mode sequence reference decoder: $(tail -1 "$r186.log")"
+            elif cmp -s "$r186" "$got_seq"; then ok
+            else bad "$tag $mode sequence: not bit-exact to the 186f0393 decoder on this device"; fi
+        fi
+    done
+done
 done
 
 echo "== malformed payload (duplicate zero-length block) is rejected"
