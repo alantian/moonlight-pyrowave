@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — wire-budget bitrate (backlog `pyrowave-wire-budget-bitrate`)
+
+- Bitrate model follows Vibeshine canary 32a76865b / Nonary/moonlight-qt 8a33aefd: the Moonlight
+  bitrate is the **total wire budget**, and the automatic default is the image target converted
+  to a wire rate.
+  - `core/pyrowavebandwidth.h`: `protected_data_capacity()`; `max_critical_parity(t, data)` sized
+    to the frame's own data (still 43 for a full block at 20%); `image_bytes()` reserves only the
+    parity a small frame can use; `wire_bytes()` aligns the image to 4 bytes. Critical FEC up to
+    255% is handled.
+  - `core/pyrowavebitrate.h`: `pyroWaveRecommendedImageKbps()` (image target, rounded up from the
+    unrounded model value). `pyroWaveRecommendedKbps()` remains as an alias until the clients
+    move (backlog `pyrowave-auto-bitrate-clients`).
+  - `core/pyrowavecalibrationpolicy.h`: `packetLayout()` (16-byte packet rounding, 32-byte
+    encryption header, 8-byte capture timestamp), `wireKbps()` (the costlier of the plain and
+    encrypted layouts), `defaultWireKbps()` (capped at `PyroWaveLink::maximumKbps`);
+    `qualityProbeCeiling()` and `imageCapacity()` budget for both layouts.
+  - Defaults with 1392-byte packets, 20% critical FEC, 2 parity shards: 1080p60 285, 1440p60 360,
+    4K60 365, 4K116 4:4:4 HDR 880, 4K120 4:4:4 HDR 910 Mbps (the host's documented table, pinned
+    in `tests/test_policy.cpp`).
+- Client-side arithmetic only; nothing is sent to the host. Inputs are the optional paired-host
+  serverinfo fields `PyroWaveCriticalFecPercentage` / `PyroWaveMinParityShards`; without them the
+  `transport_t` defaults apply.
+- For a client that only bumps this submodule: calibration's `imageCapacity()` /
+  `qualityProbeCeiling()` become slightly more conservative (encrypted layout + timestamp); the
+  default bitrate does not change until the client calls `defaultWireKbps()`.
+
 ## Unreleased — Vibeshine canary host pin (backlog `pyrowave-vibeshine-canary-pin`)
 
 - Vibeshine canary moved its vendored codec 186f0393 -> a32b05e0 / Granite 53090429 (the shared

@@ -13,7 +13,7 @@ namespace bw = pyrowave::bandwidth;
 
 TEST(bitrate_recommended_golden)
 {
-    // Width, height, fps, 4:4:4, HDR -> recommended kbps (35 dB, rounded up to 5 Mbps).
+    // Width, height, fps, 4:4:4, HDR -> recommended image kbps (35 dB, rounded up to 5 Mbps).
     struct V { int w, h, fps; bool c444, hdr; int kbps; };
     const V vectors[] = {
         {1280, 720, 60, false, false, 140000},
@@ -28,7 +28,9 @@ TEST(bitrate_recommended_golden)
         {7680, 4320, 30, false, false, 150000},
     };
     for (const auto& v : vectors) {
-        const int kbps = pyroWaveRecommendedKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        const int kbps = pyroWaveRecommendedImageKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        // The former name stays as an alias until the clients move.
+        CHECK_EQ(pyroWaveRecommendedKbps(v.w, v.h, v.fps, v.c444, v.hdr), kbps);
         if (kbps != v.kbps) {
             std::fprintf(stderr, "  golden %dx%d@%d 444=%d hdr=%d: %d\n", v.w, v.h, v.fps, v.c444, v.hdr, kbps);
         }
@@ -39,11 +41,11 @@ TEST(bitrate_recommended_golden)
 
 TEST(bitrate_model_properties)
 {
-    const int base = pyroWaveRecommendedKbps(1920, 1080, 60, false, false);
+    const int base = pyroWaveRecommendedImageKbps(1920, 1080, 60, false, false);
     CHECK(base > 0);
-    CHECK(pyroWaveRecommendedKbps(1920, 1080, 120, false, false) > base);
-    CHECK(pyroWaveRecommendedKbps(1920, 1080, 60, true, false) > base);
-    CHECK(pyroWaveRecommendedKbps(3840, 2160, 60, false, false) > base);
+    CHECK(pyroWaveRecommendedImageKbps(1920, 1080, 120, false, false) > base);
+    CHECK(pyroWaveRecommendedImageKbps(1920, 1080, 60, true, false) > base);
+    CHECK(pyroWaveRecommendedImageKbps(3840, 2160, 60, false, false) > base);
     CHECK(pyroWaveKbpsForQuality(1920, 1080, 60, false, true, 35) ==
           pyroWaveKbpsForQuality(1920, 1080, 60, false, false, 35) * 1.2);
     // Out-of-range resolutions clamp to the regression's 720p..4K ends.
@@ -89,6 +91,68 @@ TEST(bandwidth_model)
     const double paced = bw::paced_link_mbps(1000.0, t);
     CHECK_NEAR(paced, 988.848, 1e-9);  // 81 packets of 1526 wire bytes per ms
     CHECK(bw::wire_ms(1e6, 0, 1000) == INFINITY);
+}
+
+// Host tests/unit/test_pyrowave_policy.cpp (vibeshine 32a76865b),
+// RecommendationReservesOnlyParityThatTheSenderCanUse: the budget reserves exactly the
+// largest critical parity the sender can use for a frame of that many data packets.
+TEST(bandwidth_reserves_only_feasible_parity)
+{
+    const int packetSize = 1392;
+    const size_t shard = 1376;
+    // The host's parity_shards().
+    const auto parityShards = [](size_t data, int rate, size_t minimum) {
+        return rate <= 0 ? size_t(0) : (std::max)((data * size_t(rate) + 99) / 100, minimum);
+    };
+    for (int rate : {0, 1, 20, 100, 101, 255}) {
+        for (size_t minimum : {size_t(2), size_t(10), size_t(254), size_t(255)}) {
+            const bw::transport_t transport {packetSize, rate, minimum};
+            size_t worstParity = 0;
+            bool ok = true;
+            for (size_t data = 1; data <= 300 && ok; ++data) {
+                const size_t parity = parityShards(data, rate, minimum);
+                if (data + parity <= 255) worstParity = (std::max)(worstParity, parity);
+                const size_t image = data * shard - bw::frame_header;
+                const size_t wire = (data + worstParity) * (packetSize + bw::wire_overhead);
+                ok = bw::wire_bytes(image, transport) == wire &&
+                     bw::image_bytes(wire, transport) == image &&
+                     bw::image_bytes(wire - 1, transport) < image;
+                if (!ok) std::fprintf(stderr, "  fec=%d min=%zu data=%zu\n", rate, minimum, data);
+            }
+            CHECK(ok);
+        }
+    }
+    const bw::transport_t t;
+    // The critical prefix and its parity share one 255-shard block.
+    CHECK_EQ(bw::protected_data_capacity(255, t), size_t(212));
+    CHECK_EQ(bw::protected_data_capacity(1000, t), size_t(212));
+    CHECK_EQ(bw::protected_data_capacity(2, t), size_t(0));
+    CHECK_EQ(bw::protected_data_capacity(12, t), size_t(10));
+    CHECK_EQ(bw::max_critical_parity(t, 10), size_t(2));
+    CHECK_EQ(bw::max_critical_parity(t, 109), size_t(22));
+    CHECK_EQ(bw::max_critical_parity(t, 0), size_t(0));
+    // Host StableFrameBudgetLeavesCadenceSavingsForFec: 400 Mbps for 4 ms fits 131 packets,
+    // 109 data plus 22 critical parity (was 143096 bytes with the full 43-parity reserve).
+    CHECK_EQ(bw::image_bytes(400000000 / 8 * 4 / 1000, t), 109 * shard - bw::frame_header);
+    // The image size is aligned to codec words before it is packed.
+    CHECK_EQ(bw::wire_bytes(shard - bw::frame_header - 3, t), bw::wire_bytes(shard - bw::frame_header, t));
+    CHECK(bw::wire_bytes(shard - bw::frame_header + 1, t) > bw::wire_bytes(shard - bw::frame_header, t));
+}
+
+// Nonary tests/pyrowave/tst_pyrowavelinkpolicy.cpp (8a33aefd): budget inversion for all
+// supported packet sizes, FEC settings (the host accepts up to 255%) and frame rates.
+TEST(bandwidth_budget_inversion)
+{
+    for (int packet : {256, 1024, 1392}) for (int fec : {0, 20, 50, 100, 101, 255})
+        for (int fps : {30, 60, 120, 240}) for (int image : {5000, 100000, 765000, 2000000}) {
+            const bw::transport_t t {packet, fec, 2, 0};
+            const double wire = bw::total_kbps(image, fps, t);
+            CHECK(wire > image);
+            CHECK(bw::image_kbps(wire + 0.001, fps, t) >= image - 1);
+        }
+    const bw::transport_t t;
+    CHECK(bw::total_kbps(765000, 120, t) > 850000);
+    CHECK(bw::image_kbps(765000, 120, t) < 700000);
 }
 
 namespace {
@@ -201,6 +265,113 @@ TEST(calibration_policy)
     CHECK(capacity > 0 && capacity % stepKbps == 0);
     CHECK(roundUp(bw::total_kbps(capacity, 60, t)) <= 1000000);
     CHECK(qualityProbeCeiling(capacity, 60, t) >= bw::total_kbps(capacity, 60, t) / 0.95);
+}
+
+TEST(calibration_packet_layout)
+{
+    namespace C = PyroWaveCalibration;
+    const bw::transport_t t;
+    // SDP rounds the packet size down to 16 bytes; encryption takes a 32-byte header; the
+    // capture timestamp adds 8 bytes to the frame envelope.
+    const auto plain = C::packetLayout(t, false);
+    CHECK_EQ(plain.packetsize, 1392);
+    CHECK_EQ(plain.envelope_bytes, size_t(8));
+    CHECK_EQ(plain.critical_fec_percentage, t.critical_fec_percentage);
+    CHECK_EQ(plain.min_parity_shards, t.min_parity_shards);
+    const auto encrypted = C::packetLayout(t, true);
+    CHECK_EQ(encrypted.packetsize, 1360);
+    CHECK_EQ(encrypted.envelope_bytes, size_t(8));
+    bw::transport_t odd = t;
+    odd.packetsize = 1400;
+    odd.envelope_bytes = 4;
+    CHECK_EQ(C::packetLayout(odd, false).packetsize, 1392);
+    CHECK_EQ(C::packetLayout(odd, true).packetsize, 1360);
+    CHECK_EQ(C::packetLayout(odd, true).envelope_bytes, size_t(12));
+    // The wire rate covers whichever layout costs more, on the 5 Mbps step.
+    for (int image : {5000, 225000, 765000}) for (int fps : {30, 60, 120}) {
+        const int wire = C::wireKbps(image, fps, t);
+        CHECK_EQ(wire % C::stepKbps, 0);
+        CHECK(wire >= bw::total_kbps(image, fps, plain));
+        CHECK(wire >= bw::total_kbps(image, fps, encrypted));
+        CHECK(wire - C::stepKbps < (std::max)(bw::total_kbps(image, fps, plain),
+                                              bw::total_kbps(image, fps, encrypted)));
+    }
+}
+
+TEST(calibration_default_wire_golden)
+{
+    namespace C = PyroWaveCalibration;
+    // Vibeshine canary docs/pyrowave-protocol.md "Rate control": image target -> Moonlight
+    // default (total wire budget), 1392-byte packets, 20% critical FEC, two parity shards.
+    struct V { int w, h, fps; bool c444, hdr; int imageKbps, wireKbps; };
+    const V vectors[] = {
+        {1920, 1080, 60, false, false, 225000, 285000},
+        {2560, 1440, 60, false, false, 290000, 360000},
+        {3840, 2160, 60, false, false, 295000, 365000},
+        {3840, 2160, 116, true, true, 730000, 880000},
+        {3840, 2160, 120, true, true, 755000, 910000},
+    };
+    for (const auto& v : vectors) {
+        const int image = pyroWaveRecommendedImageKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        const int wire = C::defaultWireKbps(v.w, v.h, v.fps, v.c444, v.hdr);
+        if (image != v.imageKbps || wire != v.wireKbps) {
+            std::fprintf(stderr, "  golden %dx%d@%d 444=%d hdr=%d: image %d wire %d\n",
+                         v.w, v.h, v.fps, v.c444, v.hdr, image, wire);
+        }
+        CHECK_EQ(image, v.imageKbps);
+        CHECK_EQ(wire, v.wireKbps);
+    }
+}
+
+// Nonary tests/pyrowave/tst_pyrowavelinkpolicy.cpp (8a33aefd).
+TEST(calibration_default_wire)
+{
+    namespace C = PyroWaveCalibration;
+    using PyroWaveLink::maximumKbps;
+    for (int fec : {0, 20, 101, 255}) {
+        const bw::transport_t transport {1392, fec, 2};
+        for (int fps : {60, 116, 120, 480}) {
+            const int image = pyroWaveRecommendedImageKbps(1920, 1080, fps, false, false);
+            const int wire = C::defaultWireKbps(1920, 1080, fps, false, false, transport);
+            CHECK(wire == (std::min)(maximumKbps, C::wireKbps(image, fps, transport)));
+            // The default is the smallest wire rate that carries the image target, unless
+            // the 3 Gbps ceiling cuts it short.
+            if (C::wireKbps(image, fps, transport) > maximumKbps)
+                CHECK(C::imageCapacity(wire, fps, transport) < image);
+            else
+                CHECK(C::imageCapacity(wire, fps, transport) >= image);
+            CHECK(C::imageCapacity(wire - 5000, fps, transport) < image);
+        }
+    }
+    CHECK(C::defaultWireKbps(3840, 2160, 9999, true, true) == maximumKbps);
+
+    const bw::transport_t t;
+    // The measured wire rate is not image quality: reserve FEC and headers,
+    // then apply Moderate's allowance before grading against the guide.
+    CHECK(C::imageQuality(C::Recommended, C::imageCapacity(500000, 120, t), 765000) == C::ReducedQuality);
+    CHECK(C::imageQuality(C::Minimum, C::imageCapacity(500000, 120, t), 765000) == C::MeetsTarget);
+    CHECK(C::imageQuality(C::Recommended, C::imageCapacity(765000, 120, t), 765000) != C::MeetsTarget);
+    CHECK(C::imageQuality(C::Moderate, C::imageCapacity(C::wireTarget(C::Moderate, 950000), 120, t), 765000) ==
+          C::ReducedQuality);
+    for (int fps : {30, 60, 120, 240}) for (int guide : {5000, 100000, 765000, 2000000}) {
+        const int ceiling = C::qualityProbeCeiling(guide, fps, t);
+        const int confirmed = C::roundDown(ceiling * 0.95);
+        CHECK(C::roundUp(bw::total_kbps(guide, fps, t)) <= confirmed);
+        CHECK(C::wireKbps(guide, fps, t) <= confirmed);
+    }
+    // Moderate's 60% allowance includes FEC and headers rather than adding
+    // overhead after spending 60% on the image.
+    for (int packet : {256, 1024, 1392}) for (int fec : {0, 20, 50, 100, 101, 255})
+        for (int fps : {30, 60, 120, 240}) for (int wire : {5000, 500000, 950000, 3000000}) {
+            const bw::transport_t transport {packet, fec, 2, 0};
+            const int budget = C::wireTarget(C::Moderate, wire);
+            const int image = C::imageCapacity(budget, fps, transport);
+            if (image >= 5000) {
+                CHECK(C::roundUp(bw::total_kbps(image, fps, transport)) <= budget);
+                CHECK(C::wireKbps(image, fps, transport) <= budget);
+                CHECK(image * 125.0 / fps <= (fec ? 3000 : 4000) * (packet - 16) - 8);
+            }
+        }
 }
 
 TEST(calibration_device_search)
