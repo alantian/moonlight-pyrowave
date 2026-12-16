@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — PyroWave GPU boost for desktop (backlog `pyrowave-device-keep-warm`)
+
+- Codec patch `0022-device-keep-warm` (from MoreOrLessSoftware/moonlight-qt 55647507 + 488a4245,
+  re-implemented from its declaration): C API `pyrowave_device_keep_warm(device, bytes)` submits one
+  fill of a device-local buffer on the codecs' queue and flushes it, so a client can keep a GPU that
+  powers down after a few ms idle from starting each decode slowly (MLX measured a Radeon 760M at
+  4K: decode 3.0 -> 2.6 ms at 75-99 fps, 4.15 -> 3.8 ms at 60-74 fps, ~1 W, with a 4 MiB fill after
+  5 ms without a submission). Not with a command buffer set; not concurrent with other device calls.
+  After 8 jobs without a codec call in between it moves to the next Granite frame context, so a
+  stream that stopped sending frames cannot grow one context without bound. Opt-in per client
+  (moonlight-qt "PyroWave GPU boost"); no codec state, bitstream or output change.
+- `tests/corpus/run.sh` check 6: every stream and mode decoded on the compute path with 20 keep-warm
+  jobs before each frame and 3 between push and decode is bit-exact to the plain decode; the call
+  rejects a null device, 0 bytes and a device with a command buffer set.
+
 ## Unreleased — clients adopt the wire-budget default (backlog `pyrowave-auto-bitrate-clients`)
 
 - `docs/USER-GUIDE.md`: the PyroWave bitrate is the total wire budget; the default is the author's

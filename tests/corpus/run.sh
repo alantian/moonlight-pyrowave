@@ -24,6 +24,9 @@
 #      push_packet on Vulkan (patch 0003) and Metal (patch 0012) instead of hanging
 #   5. 4:4:4 frame sequences that take the empty-detail-band fast path (patch 0021) on the compute
 #      path decode bit-exactly to the same frames decoded one by one, and to the 186f0393 decoder
+#   6. pyrowave_device_keep_warm (patch 0022): its argument checks hold, and calling it between
+#      frames and between push and decode (compute path, every stream and mode) succeeds and leaves
+#      the decoded planes bit-exact
 # Tolerances (fragment and Metal are different float paths; reference = compute output of this run),
 # per plane, max |diff| at 8 / 16 bits and PSNR:
 #   Metal     1 / 514 / >= 60 dB   (measured on v1-186f0393: 1 / 128 / 67.6 dB)
@@ -88,7 +91,7 @@ if ! cmake --build "$OUT/codec" --target pyrowave-shared -j "$(ncpu)" >"$OUT/cod
     tail -30 "$OUT/codec-build.log"; echo "codec build FAILED"; exit 1
 fi
 vkinc="$src/Granite/third_party/khronos/vulkan-headers/include"
-"$CXX" -std=c++17 -O2 -Wall -I"$src" -I"$vkinc" -I"$here" "$here/corpus_decode_vk.cpp" \
+"$CXX" -std=c++17 -O2 -Wall -I"$src" -I"$vkinc" -I"$here" -DPW_HAVE_KEEP_WARM "$here/corpus_decode_vk.cpp" \
     -L"$OUT/codec" -lpyrowave-shared -Wl,-rpath,"$OUT/codec" -o "$OUT/corpus_decode_vk" || { echo "harness build FAILED"; exit 1; }
 "$CXX" -std=c++17 -O2 -Wall -I"$here" "$here/corpus_cmp.cpp" -o "$OUT/corpus_cmp" || { echo "harness build FAILED"; exit 1; }
 
@@ -207,6 +210,13 @@ for tag in $tags; do
         elif [ "$got" = "$want" ]; then ok
         elif [ "${PW_CORPUS:-}" = 1 ]; then bad "$tag $mode vulkan-compute: differs from the recorded reference ($got)"
         else set_warn=$((set_warn + 1)); echo "WARN $tag $mode vulkan-compute: differs from the recorded reference"; fi
+
+        kw="$dec/${tag}_${mode}_keepwarm.yuv"
+        # shellcheck disable=SC2086
+        if ! PW_KEEP_WARM_BYTES=4194304 "$OUT/corpus_decode_vk" $W $H $C $D $mode compute "$kw" $frames >"$kw.log" 2>&1; then
+            bad "$tag $mode keep-warm: $(tail -1 "$kw.log")"
+        elif cmp -s "$ref" "$kw"; then ok
+        else bad "$tag $mode keep-warm: pyrowave_device_keep_warm between frames changed the decoded output"; fi
 
         f="$dec/${tag}_${mode}_fragment.yuv"
         # shellcheck disable=SC2086
