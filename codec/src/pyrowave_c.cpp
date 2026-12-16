@@ -48,6 +48,11 @@ struct pyrowave_device_opaque
 	Device device;
 	VkCommandBuffer cmd = VK_NULL_HANDLE;
 	CommandBuffer::Type queue_type = CommandBuffer::Type::Generic;
+	// pyrowave_device_keep_warm(): the buffer it fills, and how many of its jobs
+	// went into frame context keep_warm_context
+	BufferHandle keep_warm_buffer;
+	unsigned keep_warm_context = ~0u;
+	unsigned keep_warm_jobs = 0;
 };
 
 void pyrowave_device_set_command_buffer(pyrowave_device device, VkCommandBuffer cmd)
@@ -471,6 +476,54 @@ pyrowave_device_set_frame_contexts(pyrowave_device device, unsigned count)
 	if (!device || count < 2 || count > 8)
 		return PYROWAVE_ERROR_INVALID_ARGUMENT;
 	device->device.init_frame_contexts(count);
+	return PYROWAVE_SUCCESS;
+}
+
+pyrowave_result
+pyrowave_device_keep_warm(pyrowave_device device, size_t bytes)
+{
+	if (!device || bytes == 0 || bytes > (size_t(1) << 30))
+		return PYROWAVE_ERROR_INVALID_ARGUMENT;
+	if (device->cmd)
+		return PYROWAVE_ERROR_INVALID_ARGUMENT;
+
+	Util::register_thread_index(0);
+	Util::set_thread_logging_interface(&null_logger);
+	auto &dev = device->device;
+
+	// A frame context keeps every command buffer submitted in it until it is
+	// reused. Codec calls move to the next one; in a long gap without them,
+	// move along every few jobs so the current context doesn't grow unbounded.
+	constexpr unsigned jobs_per_context = 8;
+	if (dev.get_current_frame_context() != device->keep_warm_context)
+		device->keep_warm_jobs = 0;
+	else if (device->keep_warm_jobs >= jobs_per_context)
+	{
+		dev.next_frame_context();
+		device->keep_warm_jobs = 0;
+	}
+	device->keep_warm_context = dev.get_current_frame_context();
+
+	VkDeviceSize size = (VkDeviceSize(bytes) + 3) & ~VkDeviceSize(3);
+	if (!device->keep_warm_buffer || device->keep_warm_buffer->get_create_info().size != size)
+	{
+		BufferCreateInfo info = {};
+		info.size = size;
+		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		info.domain = BufferDomain::Device;
+		device->keep_warm_buffer = dev.create_buffer(info);
+		if (!device->keep_warm_buffer)
+			return PYROWAVE_ERROR_OUT_OF_DEVICE_MEMORY;
+	}
+
+	// The contents are never read, so successive fills need no barrier.
+	auto cmd = dev.request_command_buffer(device->queue_type);
+	cmd->fill_buffer(*device->keep_warm_buffer, 0, 0, size);
+	dev.submit(cmd);
+	// Without a fence or semaphore a submission waits in the device until a
+	// flush; this one is only useful if the GPU sees it now.
+	dev.flush_frame();
+	device->keep_warm_jobs++;
 	return PYROWAVE_SUCCESS;
 }
 

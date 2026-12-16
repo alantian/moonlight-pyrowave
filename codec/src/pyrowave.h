@@ -221,6 +221,15 @@ pyrowave_device_confirm_interop_support(pyrowave_device device);
 PYROWAVE_PUBLIC_API bool
 pyrowave_device_confirm_d3d11_interop_support(pyrowave_device device, VkFormat format, const char **reason);
 
+// Submits a small job, filling a device buffer of the given size (rounded up to
+// a multiple of 4), on the queue decode and encode operations use. Calling it in
+// the gaps between frames keeps a GPU that powers down after a few ms idle from
+// starting each frame's work slowly. Changes no codec state or output.
+// Not with a command buffer set on the device (PYROWAVE_ERROR_INVALID_ARGUMENT).
+// Like other device calls, it must not be called concurrently with them.
+PYROWAVE_PUBLIC_API pyrowave_result
+pyrowave_device_keep_warm(pyrowave_device device, size_t bytes);
+
 // All encoders and decoders must have been destroyed before destroying the device.
 PYROWAVE_PUBLIC_API void pyrowave_device_destroy(pyrowave_device device);
 ////
