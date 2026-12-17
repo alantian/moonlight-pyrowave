@@ -1,0 +1,127 @@
+From: MoreOrLessSoftware/moonlight-qt 55647507 + 488a4245 (documented API; library source not published)
+Author: MoreOrLessSoftware <info@mlsoft.ca>
+Subject: [PATCH] C API: pyrowave_device_keep_warm()
+
+A GPU that has had nothing to do for a few ms powers down, and the next
+frame's decode then starts slowly. MoreOrLessSoftware measured a Radeon 760M
+APU (um760) at 4K: decode 2.6 ms after short gaps, 3.5-4.2 ms after gaps over
+8 ms; with a 4 MiB buffer fill submitted after 5 ms without a submission,
+decodes at 75-99 fps went from 3.0 back to 2.6 ms and at 60-74 fps from 4.15
+to 3.8 ms, for about 1 W (a 32 MiB job was worse).
+
+pyrowave_device_keep_warm(device, bytes) submits one vkCmdFillBuffer of a
+device-local buffer (kept on the device, recreated when the size changes) on
+the queue the codecs use and flushes it to the GPU. Same contract as the
+moonlight-qt fork's declaration: not with a command buffer set on the device,
+not concurrent with other device calls. Re-implemented from that declaration
+and its call site (the fork's library source is not public). Additions here:
+bytes is rounded up to 4 and limited to 1 GiB, and after 8 jobs in one
+Granite frame context (no codec call in between, e.g. a stream that stopped
+sending frames) the call moves to the next context, so command buffers held
+by the current context cannot grow without bound.
+
+Client-side only, opt-in; no codec state, bitstream or decoded output changes.
+
+diff --git a/pyrowave-shared.def b/pyrowave-shared.def
+index b85d6dc..9d03e76 100644
+--- a/pyrowave-shared.def
++++ b/pyrowave-shared.def
+@@ -13,6 +13,7 @@ EXPORTS
+ 	pyrowave_device_confirm_d3d11_interop_support
+ 	pyrowave_device_set_queue_type
+ 	pyrowave_device_set_frame_contexts
++	pyrowave_device_keep_warm
+ 	pyrowave_device_destroy
+ 	pyrowave_sync_object_create
+ 	pyrowave_sync_object_get_semaphore
+diff --git a/pyrowave.h b/pyrowave.h
+index 339e3f5..b3a9a58 100644
+--- a/pyrowave.h
++++ b/pyrowave.h
+@@ -221,6 +221,15 @@ pyrowave_device_confirm_interop_support(pyrowave_device device);
+ PYROWAVE_PUBLIC_API bool
+ pyrowave_device_confirm_d3d11_interop_support(pyrowave_device device, VkFormat format, const char **reason);
+ 
++// Submits a small job, filling a device buffer of the given size (rounded up to
++// a multiple of 4), on the queue decode and encode operations use. Calling it in
++// the gaps between frames keeps a GPU that powers down after a few ms idle from
++// starting each frame's work slowly. Changes no codec state or output.
++// Not with a command buffer set on the device (PYROWAVE_ERROR_INVALID_ARGUMENT).
++// Like other device calls, it must not be called concurrently with them.
++PYROWAVE_PUBLIC_API pyrowave_result
++pyrowave_device_keep_warm(pyrowave_device device, size_t bytes);
++
+ // All encoders and decoders must have been destroyed before destroying the device.
+ PYROWAVE_PUBLIC_API void pyrowave_device_destroy(pyrowave_device device);
+ ////
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+index c0e254b..4ea573a 100644
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -48,6 +48,11 @@ struct pyrowave_device_opaque
+ 	Device device;
+ 	VkCommandBuffer cmd = VK_NULL_HANDLE;
+ 	CommandBuffer::Type queue_type = CommandBuffer::Type::Generic;
++	// pyrowave_device_keep_warm(): the buffer it fills, and how many of its jobs
++	// went into frame context keep_warm_context
++	BufferHandle keep_warm_buffer;
++	unsigned keep_warm_context = ~0u;
++	unsigned keep_warm_jobs = 0;
+ };
+ 
+ void pyrowave_device_set_command_buffer(pyrowave_device device, VkCommandBuffer cmd)
+@@ -474,6 +479,54 @@ pyrowave_device_set_frame_contexts(pyrowave_device device, unsigned count)
+ 	return PYROWAVE_SUCCESS;
+ }
+ 
++pyrowave_result
++pyrowave_device_keep_warm(pyrowave_device device, size_t bytes)
++{
++	if (!device || bytes == 0 || bytes > (size_t(1) << 30))
++		return PYROWAVE_ERROR_INVALID_ARGUMENT;
++	if (device->cmd)
++		return PYROWAVE_ERROR_INVALID_ARGUMENT;
++
++	Util::register_thread_index(0);
++	Util::set_thread_logging_interface(&null_logger);
++	auto &dev = device->device;
++
++	// A frame context keeps every command buffer submitted in it until it is
++	// reused. Codec calls move to the next one; in a long gap without them,
++	// move along every few jobs so the current context doesn't grow unbounded.
++	constexpr unsigned jobs_per_context = 8;
++	if (dev.get_current_frame_context() != device->keep_warm_context)
++		device->keep_warm_jobs = 0;
++	else if (device->keep_warm_jobs >= jobs_per_context)
++	{
++		dev.next_frame_context();
++		device->keep_warm_jobs = 0;
++	}
++	device->keep_warm_context = dev.get_current_frame_context();
++
++	VkDeviceSize size = (VkDeviceSize(bytes) + 3) & ~VkDeviceSize(3);
++	if (!device->keep_warm_buffer || device->keep_warm_buffer->get_create_info().size != size)
++	{
++		BufferCreateInfo info = {};
++		info.size = size;
++		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++		info.domain = BufferDomain::Device;
++		device->keep_warm_buffer = dev.create_buffer(info);
++		if (!device->keep_warm_buffer)
++			return PYROWAVE_ERROR_OUT_OF_DEVICE_MEMORY;
++	}
++
++	// The contents are never read, so successive fills need no barrier.
++	auto cmd = dev.request_command_buffer(device->queue_type);
++	cmd->fill_buffer(*device->keep_warm_buffer, 0, 0, size);
++	dev.submit(cmd);
++	// Without a fence or semaphore a submission waits in the device until a
++	// flush; this one is only useful if the GPU sees it now.
++	dev.flush_frame();
++	device->keep_warm_jobs++;
++	return PYROWAVE_SUCCESS;
++}
++
+ void pyrowave_device_destroy(pyrowave_device device)
+ {
+ 	Util::set_thread_logging_interface(&null_logger);

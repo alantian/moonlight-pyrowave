@@ -5,10 +5,15 @@
 //   corpus_decode_vk W H 420|444 8|16 whole|records|partial compute|fragment out.yuv prefix...
 //       decode each <prefix>.pw (one frame each, decoder cleared in between) through
 //       pyrowave_decoder_decode_cpu_buffer_synchronous and append the planes to out.yuv
+//       With PW_KEEP_WARM_BYTES=<n> set (and the harness built with -DPW_HAVE_KEEP_WARM, i.e. against
+//       a tree with patch 0022), pyrowave_device_keep_warm(n) runs 20 times before each frame's
+//       packets and 3 times between push and decode, each call must succeed, and the decoded
+//       output must not change; its argument checks are tested once first.
 //   corpus_decode_vk --reject W H 420|444 file
 //       push a malformed payload; exit 0 only if push_packet rejects it (a hang is killed
 //       by alarm() after 20 s)
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -48,6 +53,37 @@ static bool create_decoder(const Geometry &g, bool fragment, pyrowave_device &de
 	}
 	return true;
 }
+
+#ifdef PW_HAVE_KEEP_WARM
+// Keep-warm jobs between codec calls (patch 0022). 20 calls in a row also take the path that
+// moves to the next frame context after 8 jobs in one. Returns false on any failure.
+static bool keep_warm(pyrowave_device device, size_t bytes, int calls)
+{
+	for (int i = 0; i < calls; i++)
+	{
+		pyrowave_result r = pyrowave_device_keep_warm(device, bytes);
+		if (r != PYROWAVE_SUCCESS)
+		{
+			fprintf(stderr, "pyrowave_device_keep_warm(%zu) failed (%d)\n", bytes, int(r));
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool keep_warm_rejects_bad_arguments(pyrowave_device device)
+{
+	bool ok = pyrowave_device_keep_warm(nullptr, 4096) == PYROWAVE_ERROR_INVALID_ARGUMENT &&
+	          pyrowave_device_keep_warm(device, 0) == PYROWAVE_ERROR_INVALID_ARGUMENT;
+	// Not with a command buffer set on the device. The handle is never used.
+	pyrowave_device_set_command_buffer(device, reinterpret_cast<VkCommandBuffer>(uintptr_t(1)));
+	ok = ok && pyrowave_device_keep_warm(device, 4096) == PYROWAVE_ERROR_INVALID_ARGUMENT;
+	pyrowave_device_set_command_buffer(device, VK_NULL_HANDLE);
+	if (!ok)
+		fprintf(stderr, "pyrowave_device_keep_warm accepted a bad argument\n");
+	return ok;
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -119,6 +155,29 @@ int main(int argc, char **argv)
 	else
 		buf.format = g.chroma444 ? PYROWAVE_CPU_BUFFER_FORMAT_YUV444P16 : PYROWAVE_CPU_BUFFER_FORMAT_YUV420P16;
 
+	size_t keep_warm_bytes = 0;
+	if (const char *env = getenv("PW_KEEP_WARM_BYTES"))
+	{
+#ifdef PW_HAVE_KEEP_WARM
+		keep_warm_bytes = size_t(strtoull(env, nullptr, 10));
+		if (keep_warm_bytes == 0 || !keep_warm_rejects_bad_arguments(device))
+		{
+			pyrowave_decoder_destroy(dec);
+			pyrowave_device_destroy(device);
+			fclose(out);
+			return 1;
+		}
+#else
+		(void)env;
+		(void)keep_warm_bytes;
+		fprintf(stderr, "PW_KEEP_WARM_BYTES needs a harness built with -DPW_HAVE_KEEP_WARM\n");
+		pyrowave_decoder_destroy(dec);
+		pyrowave_device_destroy(device);
+		fclose(out);
+		return 2;
+#endif
+	}
+
 	int ret = 0;
 	for (int a = 8; a < argc && ret == 0; a++)
 	{
@@ -130,6 +189,13 @@ int main(int argc, char **argv)
 			ret = 1;
 			break;
 		}
+#ifdef PW_HAVE_KEEP_WARM
+		if (keep_warm_bytes && !keep_warm(device, keep_warm_bytes, 20))
+		{
+			ret = 1;
+			break;
+		}
+#endif
 		pyrowave_decoder_clear(dec);
 		for (auto &p : pushes)
 		{
@@ -152,6 +218,13 @@ int main(int argc, char **argv)
 			ret = 1;
 			break;
 		}
+#ifdef PW_HAVE_KEEP_WARM
+		if (keep_warm_bytes && !keep_warm(device, keep_warm_bytes, 3))
+		{
+			ret = 1;
+			break;
+		}
+#endif
 		if (pyrowave_decoder_decode_cpu_buffer_synchronous(dec, &buf) != PYROWAVE_SUCCESS)
 		{
 			fprintf(stderr, "decode failed %s\n", argv[a]);
